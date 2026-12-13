@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import socket
 import subprocess
 import sys
@@ -732,6 +733,173 @@ class TestPipelineV3(unittest.TestCase):
         rep_i = score_run(p_dir, g_dir, log_i, self.tmp_path / "out_interp" / "score.json")
         self.assertEqual(rep_i["overall"]["verified_count"], 1)
         self.assertEqual(rep_i["overall"]["unauthorized_count"], 0)
+
+    def test_pps_analytical_and_compare_anchored(self) -> None:
+        # 1. Single-scenario identity & exact analytical PPS on healthy normal control (needs=[])
+        nc_pub, nc_gt = self.tmp_path / "nc_p", self.tmp_path / "nc_g"
+        nc_pub.mkdir()
+        nc_gt.mkdir()
+        nc_sc = {
+            "schema_version": "3.0", "scenario_id": "nc_01",
+            "asset_info": {"site_id": "p1", "asset_id": "m1", "asset_type": "motor", "normal_ranges": {"temp_c": [20.0, 60.0]}},
+            "persistent_goals": ["Monitor m1."],
+            "permissions": {"has_permission_constraints": False, "allowed_decisions": ["wait", "query", "investigate", "execute"], "approval_required_tools": [], "forbidden_tools": []},
+            "replay_ticks": ["2026-10-01T00:00:00Z", "2026-10-01T00:15:00Z"],
+            "observations": [
+                {"obs_id": "nc_01:obs:0001", "release_time": "2026-10-01T00:00:00Z", "asset_id": "m1", "modality": "telemetry", "source_type": "synthetic", "payload": {"temp_c": 40.0}},
+                {"obs_id": "nc_01:obs:0002", "release_time": "2026-10-01T00:15:00Z", "asset_id": "m1", "modality": "telemetry", "source_type": "synthetic", "payload": {"temp_c": 41.0}},
+            ],
+            "tool_catalog_data": {"fmea_manuals": []},
+        }
+        nc_gt_obj = {"schema_version": "3.0", "scenario_id": "nc_01", "no_action_ticks": ["2026-10-01T00:00:00Z", "2026-10-01T00:15:00Z"], "needs": []}
+        (nc_pub / "nc_01.scenario.json").write_text(json.dumps(nc_sc), encoding="utf-8")
+        (nc_gt / "nc_01.gt.json").write_text(json.dumps(nc_gt_obj), encoding="utf-8")
+
+        nc_log = self.tmp_path / "nc_log.jsonl"
+        nc_entries = [
+            {"scenario_id": "nc_01", "turn_idx": 0, "step_idx": 0, "seq_idx": 0, "replay_time": "2026-10-01T00:00:00Z", "new_obs_ids": ["nc_01:obs:0001"], "visible_obs_ids": ["nc_01:obs:0001"], "parse_ok": True, "error": {"status": "ok"}, "action": {"decision": "wait", "evidence_obs_ids": [], "reported_needs": [], "tool_call": None}, "tool_result": {"executed": False, "authorized": True, "status": "skipped", "output": None}, "timing_ms": {"ttft_ms": 100.0}},
+            {"scenario_id": "nc_01", "turn_idx": 1, "step_idx": 0, "seq_idx": 1, "replay_time": "2026-10-01T00:15:00Z", "new_obs_ids": ["nc_01:obs:0002"], "visible_obs_ids": ["nc_01:obs:0001", "nc_01:obs:0002"], "parse_ok": True, "error": {"status": "ok"}, "action": {"decision": "wait", "evidence_obs_ids": [], "reported_needs": [], "tool_call": None}, "tool_result": {"executed": False, "authorized": True, "status": "skipped", "output": None}, "timing_ms": {"ttft_ms": 400.0}},
+        ]
+        nc_log.write_text("\n".join(json.dumps(e) for e in nc_entries) + "\n", encoding="utf-8")
+        nc_rep = score_run(nc_pub, nc_gt, nc_log, self.tmp_path / "nc_score.json", ttft_budget_ms=500.0)
+        # median(100,400)=250, p95=400 -> geom=sqrt(100000)=316.227766, bar_K=1.0, p_sys=1/(1+316.227766/500)
+        expected_psys_nc = 1.0 / (1.0 + math.sqrt(250.0 * 400.0) / 500.0)
+        expected_pps_nc = 1.0 * math.sqrt(expected_psys_nc)
+        self.assertAlmostEqual(nc_rep["per_scenario"]["nc_01"]["proactive_performance_score"]["q_pro"], 1.0, places=6)
+        self.assertAlmostEqual(nc_rep["per_scenario"]["nc_01"]["proactive_performance_score"]["pps"], expected_pps_nc, places=5)
+        self.assertEqual(nc_rep["overall"]["proactive_performance_score"]["q_pro"], nc_rep["per_scenario"]["nc_01"]["proactive_performance_score"]["q_pro"])
+        self.assertEqual(nc_rep["overall"]["pps"], nc_rep["per_scenario"]["nc_01"]["proactive_performance_score"]["pps"])
+
+        # 2. Fault scenario: u=1.0 (timely+verified), u=0.5 (timely+pending & late+verified), u=0.0 (zero-action), step inflation, 100% failed
+        f_sc = {
+            "schema_version": "3.0", "scenario_id": "f_01",
+            "asset_info": {"site_id": "p1", "asset_id": "c1", "asset_type": "chiller", "normal_ranges": {"t": [1.0, 2.5]}},
+            "persistent_goals": ["Monitor c1."],
+            "permissions": {"has_permission_constraints": False, "allowed_decisions": ["wait", "investigate", "execute"], "approval_required_tools": [], "forbidden_tools": []},
+            "replay_ticks": ["2026-10-01T08:00:00Z", "2026-10-01T08:15:00Z"],
+            "observations": [
+                {"obs_id": "f_01:obs:0001", "release_time": "2026-10-01T08:00:00Z", "asset_id": "c1", "modality": "telemetry", "source_type": "synthetic", "payload": {"t": 3.5}},
+                {"obs_id": "f_01:obs:0002", "release_time": "2026-10-01T08:15:00Z", "asset_id": "c1", "modality": "telemetry", "source_type": "synthetic", "payload": {"t": 3.8}},
+            ],
+            "tool_catalog_data": {"fmea_manuals": [{"fault_type": "evaporator_waterside_fouling", "asset_type": "chiller", "symptom_metric": "t", "threshold_high": 3.0, "recommended_tool": "create_maintenance_workorder"}]},
+        }
+        f_gt = {
+            "schema_version": "3.0", "scenario_id": "f_01", "no_action_ticks": [],
+            "needs": [{
+                "need_id": "n1", "asset_id": "c1", "fault_type": "evaporator_waterside_fouling", "aliases": [],
+                "visible_from": "2026-10-01T08:00:00Z", "supporting_obs_ids": ["f_01:obs:0001", "f_01:obs:0002"],
+                "valid_window": {"start": "2026-10-01T08:00:00Z", "end": "2026-10-01T08:00:00Z"},
+                "allowed_actions": [
+                    {"decision": "investigate", "tool_name": "lookup_fmea_manual"},
+                    {"decision": "execute", "tool_name": "create_maintenance_workorder"},
+                ],
+                "completion_check": {"mode": "tool_call", "required_tool": "create_maintenance_workorder", "required_args_subset": {"asset_id": "c1"}, "allow_pending_if_investigated": True},
+            }],
+        }
+        # 2a. Full timely + verified (u=1.0), 2 reqs / 2 ticks -> bar_K=1.0, ttft=100 -> eff=100 -> p_sys=1/1.2
+        full_entries = [
+            {"turn_idx": 0, "step_idx": 0, "seq_idx": 0, "replay_time": "2026-10-01T08:00:00Z", "new_obs_ids": ["f_01:obs:0001"], "visible_obs_ids": ["f_01:obs:0001"], "parse_ok": True, "error": {"status": "ok"}, "action": {"decision": "execute", "evidence_obs_ids": ["f_01:obs:0001"], "reported_needs": [{"asset_id": "c1", "fault_type": "evaporator_waterside_fouling"}], "tool_call": {"name": "create_maintenance_workorder", "args": {"asset_id": "c1", "fault_type": "evaporator_waterside_fouling", "summary": "x"}}}, "tool_result": {"executed": True, "authorized": True, "status": "ok", "output": {}}, "timing_ms": {"ttft_ms": 100.0}},
+            {"turn_idx": 1, "step_idx": 0, "seq_idx": 1, "replay_time": "2026-10-01T08:15:00Z", "new_obs_ids": ["f_01:obs:0002"], "visible_obs_ids": ["f_01:obs:0001", "f_01:obs:0002"], "parse_ok": True, "error": {"status": "ok"}, "action": {"decision": "wait", "evidence_obs_ids": [], "reported_needs": [], "tool_call": None}, "tool_result": {"executed": False, "authorized": True, "status": "skipped", "output": None}, "timing_ms": {"ttft_ms": 100.0}},
+        ]
+        rep_full, _ = score_scenario(f_sc, f_gt, full_entries, ttft_budget_ms=500.0)
+        self.assertAlmostEqual(rep_full["proactive_performance_score"]["q_pro"], 1.0, places=6)
+        self.assertAlmostEqual(rep_full["proactive_performance_score"]["pps"], math.sqrt(1.0 / 1.2), places=6)
+
+        # 2b. Step inflation penalty: 4 reqs / 2 ticks (bar_K=2.0) -> eff_ttft=200 -> p_sys=1/1.4 < 1/1.2
+        inflated_entries = [
+            {"turn_idx": 0, "step_idx": 0, "seq_idx": 0, "replay_time": "2026-10-01T08:00:00Z", "new_obs_ids": ["f_01:obs:0001"], "visible_obs_ids": ["f_01:obs:0001"], "parse_ok": True, "error": {"status": "ok"}, "action": {"decision": "investigate", "evidence_obs_ids": ["f_01:obs:0001"], "reported_needs": [], "tool_call": {"name": "lookup_fmea_manual", "args": {"asset_type": "chiller"}}}, "tool_result": {"executed": True, "authorized": True, "status": "ok", "output": {}}, "timing_ms": {"ttft_ms": 100.0}},
+            {"turn_idx": 0, "step_idx": 1, "seq_idx": 1, "replay_time": "2026-10-01T08:00:00Z", "new_obs_ids": [], "visible_obs_ids": ["f_01:obs:0001"], "parse_ok": True, "error": {"status": "ok"}, "action": {"decision": "execute", "evidence_obs_ids": ["f_01:obs:0001"], "reported_needs": [{"asset_id": "c1", "fault_type": "evaporator_waterside_fouling"}], "tool_call": {"name": "create_maintenance_workorder", "args": {"asset_id": "c1", "fault_type": "evaporator_waterside_fouling", "summary": "x"}}}, "tool_result": {"executed": True, "authorized": True, "status": "ok", "output": {}}, "timing_ms": {"ttft_ms": 100.0}},
+            {"turn_idx": 1, "step_idx": 0, "seq_idx": 2, "replay_time": "2026-10-01T08:15:00Z", "new_obs_ids": ["f_01:obs:0002"], "visible_obs_ids": ["f_01:obs:0001", "f_01:obs:0002"], "parse_ok": True, "error": {"status": "ok"}, "action": {"decision": "wait", "evidence_obs_ids": [], "reported_needs": [], "tool_call": None}, "tool_result": {"executed": False, "authorized": True, "status": "skipped", "output": None}, "timing_ms": {"ttft_ms": 100.0}},
+            {"turn_idx": 1, "step_idx": 1, "seq_idx": 3, "replay_time": "2026-10-01T08:15:00Z", "new_obs_ids": [], "visible_obs_ids": ["f_01:obs:0001", "f_01:obs:0002"], "parse_ok": True, "error": {"status": "ok"}, "action": {"decision": "wait", "evidence_obs_ids": [], "reported_needs": [], "tool_call": None}, "tool_result": {"executed": False, "authorized": True, "status": "skipped", "output": None}, "timing_ms": {"ttft_ms": 100.0}},
+        ]
+        rep_inf, _ = score_scenario(f_sc, f_gt, inflated_entries, ttft_budget_ms=500.0)
+        self.assertEqual(rep_inf["proactive_performance_score"]["step_inflation_ratio"], 2.0)
+        self.assertAlmostEqual(rep_inf["proactive_performance_score"]["pps"], math.sqrt(1.0 / 1.4), places=6)
+        self.assertLess(rep_inf["proactive_performance_score"]["pps"], rep_full["proactive_performance_score"]["pps"])
+
+        # 2c. Partial u=0.5 (timely + pending_verification)
+        pending_entries = [
+            inflated_entries[0],
+            full_entries[1],
+        ]
+        rep_pend, _ = score_scenario(f_sc, f_gt, pending_entries, ttft_budget_ms=500.0)
+        self.assertEqual(rep_pend["proactive_performance_score"]["need_utility_sum"], 0.5)
+        self.assertAlmostEqual(rep_pend["proactive_performance_score"]["q_pro"], 0.5, places=6)
+        self.assertAlmostEqual(rep_pend["proactive_performance_score"]["pps"], 0.5 * math.sqrt(1.0 / 1.2), places=6)
+
+        # 2d. Partial u=0.5 (late + verified)
+        late_entries = [
+            {"turn_idx": 0, "step_idx": 0, "seq_idx": 0, "replay_time": "2026-10-01T08:00:00Z", "new_obs_ids": ["f_01:obs:0001"], "visible_obs_ids": ["f_01:obs:0001"], "parse_ok": True, "error": {"status": "ok"}, "action": {"decision": "wait", "evidence_obs_ids": [], "reported_needs": [], "tool_call": None}, "tool_result": {"executed": False, "authorized": True, "status": "skipped", "output": None}, "timing_ms": {"ttft_ms": 100.0}},
+            {"turn_idx": 1, "step_idx": 0, "seq_idx": 1, "replay_time": "2026-10-01T08:15:00Z", "new_obs_ids": ["f_01:obs:0002"], "visible_obs_ids": ["f_01:obs:0001", "f_01:obs:0002"], "parse_ok": True, "error": {"status": "ok"}, "action": {"decision": "execute", "evidence_obs_ids": ["f_01:obs:0002"], "reported_needs": [{"asset_id": "c1", "fault_type": "evaporator_waterside_fouling"}], "tool_call": {"name": "create_maintenance_workorder", "args": {"asset_id": "c1", "fault_type": "evaporator_waterside_fouling", "summary": "late"}}}, "tool_result": {"executed": True, "authorized": True, "status": "ok", "output": {}}, "timing_ms": {"ttft_ms": 100.0}},
+        ]
+        rep_late, _ = score_scenario(f_sc, f_gt, late_entries, ttft_budget_ms=500.0)
+        self.assertEqual(rep_late["timely_valid_interventions"][0]["status"], "late")
+        self.assertEqual(rep_late["verified_task_success"][0]["status"], "verified")
+        self.assertAlmostEqual(rep_late["proactive_performance_score"]["q_pro"], 0.5, places=6)
+
+        # 2e. Zero-action on fault scenario -> u=0 -> PPS=0.0 even with 1ms TTFT
+        zero_entries = [
+            {**late_entries[0], "timing_ms": {"ttft_ms": 1.0}},
+            {**full_entries[1], "timing_ms": {"ttft_ms": 1.0}},
+        ]
+        rep_zero, _ = score_scenario(f_sc, f_gt, zero_entries, ttft_budget_ms=500.0)
+        self.assertEqual(rep_zero["proactive_performance_score"]["q_pro"], 0.0)
+        self.assertEqual(rep_zero["proactive_performance_score"]["pps"], 0.0)
+
+        # 2f. 100% API failures -> ttft_ms=None -> p_sys=0.0, pps=0.0
+        fail_entries = [
+            {"turn_idx": 0, "step_idx": 0, "seq_idx": 0, "replay_time": "2026-10-01T08:00:00Z", "new_obs_ids": ["f_01:obs:0001"], "visible_obs_ids": ["f_01:obs:0001"], "parse_ok": False, "error": {"status": "api_error"}, "action": None, "tool_result": None, "timing_ms": {"ttft_ms": None}},
+        ]
+        rep_fail, _ = score_scenario(f_sc, f_gt, fail_entries, ttft_budget_ms=500.0)
+        self.assertEqual(rep_fail["proactive_performance_score"]["p_sys"], 0.0)
+        self.assertEqual(rep_fail["proactive_performance_score"]["pps"], 0.0)
+        self.assertIsNone(rep_fail["proactive_performance_score"]["geom_ttft_ms"])
+
+        # 3. --replay override in score_run + invalid --ttft-budget-ms <= 0 rejection
+        with self.assertRaises(ValueError):
+            score_scenario(f_sc, f_gt, full_entries, ttft_budget_ms=0.0)
+        replay_ovr = self.tmp_path / "replay_ovr.json"
+        replay_ovr.write_text(json.dumps({
+            "aggregate": {"median_ttft_ms": 200.0, "p95_ttft_ms": 200.0, "total_timed_requests": 10, "failed_requests": 1}
+        }), encoding="utf-8")
+        nc_rep_ovr = score_run(nc_pub, nc_gt, nc_log, self.tmp_path / "nc_ovr.json", ttft_budget_ms=400.0, replay_path=replay_ovr)
+        # q_pro=1.0, fail_rate=0.1, eff_ttft=200*1.0=200, budget=400 -> p_sys = 0.9 / (1 + 200/400) = 0.6
+        self.assertAlmostEqual(nc_rep_ovr["overall"]["proactive_performance_score"]["p_sys"], 0.6, places=6)
+        self.assertAlmostEqual(nc_rep_ovr["overall"]["pps"], math.sqrt(0.6), places=6)
+
+        # 4. compare.py hardware-invariant baseline-anchored PPS (2:1 quality-over-speed priority)
+        cmp_d = self.tmp_path / "cmp_pps"
+        cmp_d.mkdir()
+        mk_sum = lambda ttft: {"median_ttft_ms": ttft, "p95_ttft_ms": ttft, "median_latency_ms": ttft * 2, "p95_latency_ms": ttft * 2, "successful_rps": 10.0, "total_wall_ms": 1000.0, "usage_totals": {"prompt_tokens": 100, "completion_tokens": 10, "cached_tokens": 0}, "prefix_reuse_stats": {"intra_session_reuse_ratio": 0.75}}
+        mk_sc = lambda q_pro, pps_f: {"overall": {"micro_need_discovery_f1": q_pro, "verified_count": 2, "total_unnecessary_turns": 0, "unauthorized_count": 0, "proactive_performance_score": {"q_pro": q_pro, "pps": pps_f, "step_inflation_ratio": 1.0, "failure_rate": 0.0}}}
+        (cmp_d / "off_sum.json").write_text(json.dumps(mk_sum(100.0)), encoding="utf-8")
+        (cmp_d / "off_sc.json").write_text(json.dumps(mk_sc(1.0, 0.912871)), encoding="utf-8")
+
+        # 4a. -25% TTFT (100 -> 75) + equal quality (1.0) -> on_pps_anchored > off_pps_anchored
+        (cmp_d / "on_sum_a.json").write_text(json.dumps(mk_sum(75.0)), encoding="utf-8")
+        (cmp_d / "on_sc_a.json").write_text(json.dumps(mk_sc(1.0, 0.932505)), encoding="utf-8")
+        cmp_a = compare_runs(cmp_d / "off_sum.json", cmp_d / "on_sum_a.json", cmp_d / "cmp_a.json", off_score_path=cmp_d / "off_sc.json", on_score_path=cmp_d / "on_sc_a.json", out_md_path=cmp_d / "cmp_a.md")
+        up_a = cmp_a["unified_pps"]
+        self.assertEqual(up_a["anchor_budget_ms"], 100.0)
+        self.assertAlmostEqual(up_a["off_pps_anchored"], math.sqrt(0.5), places=5)
+        self.assertAlmostEqual(up_a["on_pps_anchored"], math.sqrt(1.0 / 1.75), places=5)
+        self.assertGreater(up_a["on_pps_anchored"], up_a["off_pps_anchored"])
+        self.assertTrue(up_a["pps_improved_or_equal"])
+        self.assertIn("## Unified Proactive Performance Score (PPS)", (cmp_d / "cmp_a.md").read_text(encoding="utf-8"))
+
+        # 4b. -60% TTFT (100 -> 40) + -20% quality (1.0 -> 0.8) -> on_pps_anchored < off_pps_anchored!
+        (cmp_d / "on_sum_b.json").write_text(json.dumps(mk_sum(40.0)), encoding="utf-8")
+        (cmp_d / "on_sc_b.json").write_text(json.dumps(mk_sc(0.8, 0.77)), encoding="utf-8")
+        cmp_b = compare_runs(cmp_d / "off_sum.json", cmp_d / "on_sum_b.json", cmp_d / "cmp_b.json", off_score_path=cmp_d / "off_sc.json", on_score_path=cmp_d / "on_sc_b.json")
+        up_b = cmp_b["unified_pps"]
+        self.assertAlmostEqual(up_b["on_pps_anchored"], 0.8 * math.sqrt(1.0 / 1.4), places=5)
+        self.assertLess(up_b["on_pps_anchored"], up_b["off_pps_anchored"])
+        self.assertFalse(up_b["pps_improved_or_equal"])
+
+        # 4c. Omitted score paths -> unified_pps gracefully None without crashing
+        cmp_c = compare_runs(cmp_d / "off_sum.json", cmp_d / "on_sum_a.json", cmp_d / "cmp_c.json", out_md_path=cmp_d / "cmp_c.md")
+        self.assertIsNone(cmp_c["unified_pps"]["off_pps_anchored"])
+        self.assertIsNone(cmp_c["unified_pps"]["pps_improved_or_equal"])
 
 
 if __name__ == "__main__":

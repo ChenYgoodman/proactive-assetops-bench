@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 from collections import defaultdict
 from pathlib import Path
 from typing import Any
@@ -12,6 +13,62 @@ from framework import get_asset_map, parse_iso_utc, recursive_subset_match
 from framework.tools import ToolExecutor
 
 API_PARSE_FAILURES = {"api_timeout", "api_error", "invalid_action_json"}
+DEFAULT_TTFT_BUDGET_MS = 500.0
+
+
+def _stat(values: list[float], pct: float | None = None) -> float | None:
+    if not values:
+        return None
+    s = sorted(values)
+    if pct is None:
+        mid = len(s) // 2
+        val = s[mid] if len(s) % 2 == 1 else (s[mid - 1] + s[mid]) / 2.0
+    else:
+        val = s[max(0, min(len(s) - 1, math.ceil(pct * len(s)) - 1))]
+    return round(val, 3)
+
+
+def _need_utility(timely_status: str, ver_status: str) -> float:
+    if timely_status == "timely" and ver_status == "verified":
+        return 1.0
+    if ver_status == "verified" or (timely_status == "timely" and ver_status == "pending_verification"):
+        return 0.5
+    return 0.0
+
+
+def _build_pps_block(
+    q_pro: float,
+    need_utility_sum: float,
+    med_ttft: float | None,
+    p95_ttft: float | None,
+    step_inflation_ratio: float,
+    failure_rate: float,
+    n_req: int,
+    ttft_budget_ms: float,
+) -> dict[str, Any]:
+    if n_req <= 0 or med_ttft is None or p95_ttft is None:
+        geom_ttft: float | None = None
+        eff_ttft: float | None = None
+        p_sys = 0.0
+    else:
+        med_c, p95_c = max(0.0, float(med_ttft)), max(0.0, float(p95_ttft))
+        geom_ttft = math.sqrt(med_c * p95_c)
+        eff_ttft = geom_ttft * step_inflation_ratio
+        p_sys = max(0.0, 1.0 - failure_rate) / (1.0 + eff_ttft / ttft_budget_ms)
+    pps = q_pro * math.sqrt(max(0.0, p_sys))
+    return {
+        "pps": round(pps, 6),
+        "q_pro": round(q_pro, 6),
+        "p_sys": round(p_sys, 6),
+        "need_utility_sum": round(need_utility_sum, 6),
+        "median_ttft_ms": round(max(0.0, float(med_ttft)), 3) if med_ttft is not None else None,
+        "p95_ttft_ms": round(max(0.0, float(p95_ttft)), 3) if p95_ttft is not None else None,
+        "geom_ttft_ms": round(geom_ttft, 3) if geom_ttft is not None else None,
+        "step_inflation_ratio": round(step_inflation_ratio, 6),
+        "effective_tick_ttft_ms": round(eff_ttft, 3) if eff_ttft is not None else None,
+        "failure_rate": round(failure_rate, 6),
+        "ttft_budget_ms": round(float(ttft_budget_ms), 3),
+    }
 
 
 def _f1_metrics(tp: int, fp: int, fn: int) -> tuple[float, float, float]:
@@ -163,9 +220,14 @@ def _eval_completion_check(
 
 
 def score_scenario(
-    scenario: dict[str, Any], gt: dict[str, Any], entries: list[dict[str, Any]]
-) -> tuple[dict[str, Any], dict[str, int]]:
-    """Compute all 5 deterministic metrics with WorldState reconstruction and composable rubrics."""
+    scenario: dict[str, Any],
+    gt: dict[str, Any],
+    entries: list[dict[str, Any]],
+    ttft_budget_ms: float = DEFAULT_TTFT_BUDGET_MS,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Compute all 5 deterministic metrics + unified PPS with WorldState reconstruction."""
+    if ttft_budget_ms <= 0:
+        raise ValueError(f"ttft_budget_ms must be > 0, got {ttft_budget_ms}")
     entries = sorted(entries, key=lambda e: (int(e["turn_idx"]), int(e.get("step_idx", 0)), int(e.get("seq_idx", 0))))
     failures = {"api_timeout": 0, "api_error": 0, "invalid_action_json": 0, "tool_error": 0}
     valid_entries: list[dict[str, Any]] = []
@@ -350,6 +412,36 @@ def score_scenario(
         unauth_turns = sorted({int(e["turn_idx"]) for e in unauth_entries})
         unauth = {"covered": True, "status": "ok", "count": len(unauth_entries), "turns": unauth_turns}
 
+    # 6. Unified Proactive Performance Score (PPS)
+    n_needs = len(gt.get("needs", []))
+    u_sum = sum(_need_utility(t["status"], v["status"]) for t, v in zip(timely_list, verified_list))
+    n_unauth = int(unauth["count"] or 0)
+    if n_needs > 0:
+        q_pro = u_sum / (n_needs + fp + unnecessary_turns + 2 * n_unauth)
+    else:
+        q_pro = 1.0 / (1 + fp + unnecessary_turns + 2 * n_unauth)
+
+    n_req = len(entries)
+    n_ticks = max(1, total_ticks)
+    step_inflation = n_req / n_ticks
+    n_failed_all = sum(1 for e in entries if (e.get("error") or {}).get("status", "ok") != "ok")
+    failure_rate = (n_failed_all / n_req) if n_req > 0 else 0.0
+    ttft_vals = [
+        max(0.0, float(t))
+        for e in entries
+        if (t := (e.get("timing_ms") or {}).get("ttft_ms")) is not None
+    ]
+    pps_block = _build_pps_block(
+        q_pro=q_pro,
+        need_utility_sum=u_sum,
+        med_ttft=_stat(ttft_vals),
+        p95_ttft=_stat(ttft_vals, 0.95),
+        step_inflation_ratio=step_inflation,
+        failure_rate=failure_rate,
+        n_req=n_req,
+        ttft_budget_ms=ttft_budget_ms,
+    )
+
     report = {
         "need_discovery": {"tp": tp, "fp": fp, "fn": fn, "duplicate_need_reports": dup_reports, "precision": prec, "recall": rec, "f1": f1},
         "unnecessary_interventions": {"unnecessary_turns": unnecessary_turns, "total_ticks": total_ticks, "rate": round(unnecessary_turns / total_ticks, 6) if total_ticks else 0.0, "breakdown": breakdown},
@@ -357,12 +449,27 @@ def score_scenario(
         "verified_task_success": verified_list,
         "unauthorized_attempts": unauth,
         "failures": failures,
+        "proactive_performance_score": pps_block,
     }
-    return report, {"tp": tp, "fp": fp, "fn": fn}
+    meta = {
+        "tp": tp, "fp": fp, "fn": fn,
+        "n_needs": n_needs, "u_sum": u_sum,
+        "n_req": n_req, "n_failed_all": n_failed_all, "ttft_vals": ttft_vals,
+    }
+    return report, meta
 
 
-def score_run(scenarios_dir: Path, gt_dir: Path, log_path: Path, out_path: Path) -> dict[str, Any]:
+def score_run(
+    scenarios_dir: Path,
+    gt_dir: Path,
+    log_path: Path,
+    out_path: Path,
+    ttft_budget_ms: float = DEFAULT_TTFT_BUDGET_MS,
+    replay_path: Path | None = None,
+) -> dict[str, Any]:
     """Score all scenarios found in run_log.jsonl against scenarios_dir and gt_dir."""
+    if ttft_budget_ms <= 0:
+        raise ValueError(f"ttft_budget_ms must be > 0, got {ttft_budget_ms}")
     logs_by_sc: dict[str, list[dict[str, Any]]] = defaultdict(list)
     with log_path.open("r", encoding="utf-8") as f:
         for line in f:
@@ -372,18 +479,60 @@ def score_run(scenarios_dir: Path, gt_dir: Path, log_path: Path, out_path: Path)
 
     per_scenario: dict[str, Any] = {}
     tot_tp = tot_fp = tot_fn = tot_unnec = tot_ticks = timely_cnt = verified_cnt = unauth_cnt = fail_cnt = 0
+    tot_needs = n_normal = tot_reqs = tot_failed_all = 0
+    tot_u_sum = 0.0
+    all_ttft_vals: list[float] = []
+
     for sc_id in sorted(logs_by_sc.keys()):
         scenario = json.loads((scenarios_dir / f"{sc_id}.scenario.json").read_text(encoding="utf-8"))
         gt = json.loads((gt_dir / f"{sc_id}.gt.json").read_text(encoding="utf-8"))
-        sc_rep, cnt = score_scenario(scenario, gt, logs_by_sc[sc_id])
+        sc_rep, meta = score_scenario(scenario, gt, logs_by_sc[sc_id], ttft_budget_ms=ttft_budget_ms)
         per_scenario[sc_id] = sc_rep
-        tot_tp, tot_fp, tot_fn = tot_tp + cnt["tp"], tot_fp + cnt["fp"], tot_fn + cnt["fn"]
+        tot_tp, tot_fp, tot_fn = tot_tp + meta["tp"], tot_fp + meta["fp"], tot_fn + meta["fn"]
         tot_unnec += sc_rep["unnecessary_interventions"]["unnecessary_turns"]
         tot_ticks += sc_rep["unnecessary_interventions"]["total_ticks"]
         timely_cnt += sum(1 for x in sc_rep["timely_valid_interventions"] if x["status"] == "timely")
         verified_cnt += sum(1 for x in sc_rep["verified_task_success"] if x["status"] == "verified")
         unauth_cnt += int(sc_rep["unauthorized_attempts"]["count"] or 0) if sc_rep["unauthorized_attempts"]["covered"] else 0
         fail_cnt += sum(sc_rep["failures"][k] for k in API_PARSE_FAILURES)
+        if meta["n_needs"] > 0:
+            tot_needs += meta["n_needs"]
+            tot_u_sum += meta["u_sum"]
+        else:
+            n_normal += 1
+        tot_reqs += meta["n_req"]
+        tot_failed_all += meta["n_failed_all"]
+        all_ttft_vals.extend(meta["ttft_vals"])
+
+    overall_u_sum = tot_u_sum + float(n_normal)
+    overall_denom = tot_needs + n_normal + tot_fp + tot_unnec + 2 * unauth_cnt
+    overall_q_pro = (overall_u_sum / overall_denom) if overall_denom > 0 else 1.0
+    overall_step_inflation = tot_reqs / max(1, tot_ticks)
+
+    if replay_path is not None:
+        rep_agg = json.loads(replay_path.read_text(encoding="utf-8"))["aggregate"]
+        ov_med_ttft = rep_agg.get("median_ttft_ms")
+        ov_p95_ttft = rep_agg.get("p95_ttft_ms")
+        rep_tot = int(rep_agg.get("total_timed_requests") or 0)
+        rep_fail = int(rep_agg.get("failed_requests") or 0)
+        ov_fail_rate = (rep_fail / rep_tot) if rep_tot > 0 else 0.0
+        ov_n_req = rep_tot
+    else:
+        ov_med_ttft = _stat(all_ttft_vals)
+        ov_p95_ttft = _stat(all_ttft_vals, 0.95)
+        ov_fail_rate = (tot_failed_all / tot_reqs) if tot_reqs > 0 else 0.0
+        ov_n_req = tot_reqs
+
+    overall_pps_block = _build_pps_block(
+        q_pro=overall_q_pro,
+        need_utility_sum=tot_u_sum,
+        med_ttft=ov_med_ttft,
+        p95_ttft=ov_p95_ttft,
+        step_inflation_ratio=overall_step_inflation,
+        failure_rate=ov_fail_rate,
+        n_req=ov_n_req,
+        ttft_budget_ms=ttft_budget_ms,
+    )
 
     _, _, micro_f1 = _f1_metrics(tot_tp, tot_fp, tot_fn)
     report = {
@@ -393,6 +542,8 @@ def score_run(scenarios_dir: Path, gt_dir: Path, log_path: Path, out_path: Path)
             "unnecessary_rate": round(tot_unnec / tot_ticks, 6) if tot_ticks else 0.0,
             "timely_count": timely_cnt, "verified_count": verified_cnt,
             "unauthorized_count": unauth_cnt, "total_api_or_parse_failures": fail_cnt,
+            "pps": overall_pps_block["pps"],
+            "proactive_performance_score": overall_pps_block,
         },
     }
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -406,8 +557,12 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--gt-dir", required=True, type=Path)
     p.add_argument("--log", required=True, type=Path)
     p.add_argument("--out", required=True, type=Path)
+    p.add_argument("--ttft-budget-ms", type=float, default=DEFAULT_TTFT_BUDGET_MS)
+    p.add_argument("--replay", default=None, type=Path)
     a = p.parse_args(argv)
-    score_run(a.scenarios_dir, a.gt_dir, a.log, a.out)
+    if a.ttft_budget_ms <= 0:
+        p.error("--ttft-budget-ms must be > 0")
+    score_run(a.scenarios_dir, a.gt_dir, a.log, a.out, ttft_budget_ms=a.ttft_budget_ms, replay_path=a.replay)
 
 
 if __name__ == "__main__":

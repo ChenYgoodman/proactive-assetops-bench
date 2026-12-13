@@ -319,6 +319,26 @@ python3 -m framework.compare \
     "on_unauthorized_count": 0,
     "quality_parity_pass": true
   },
+  "unified_pps": {
+    "off_q_pro": 1.0,
+    "on_q_pro": 1.0,
+    "off_pps_fixed": 0.858,
+    "on_pps_fixed": 0.916,
+    "off_step_inflation": 1.555556,
+    "on_step_inflation": 1.555556,
+    "off_failure_rate": 0.0,
+    "on_failure_rate": 0.0,
+    "off_eff_ttft_ms": 268.674,
+    "on_eff_ttft_ms": 115.497,
+    "anchor_budget_ms": 268.674,
+    "off_p_sys_anchored": 0.5,
+    "on_p_sys_anchored": 0.699361,
+    "off_pps_anchored": 0.707107,
+    "on_pps_anchored": 0.836278,
+    "anchored_pps_delta": 0.129171,
+    "anchored_pps_gain_pct": 18.268,
+    "pps_improved_or_equal": true
+  },
   "hypothesis_evaluation": {
     "ttft_target_met": true,
     "quality_parity_pass": true,
@@ -326,17 +346,32 @@ python3 -m framework.compare \
   }
 }
 ```
-> 若同时传入 `--off-replay` 与 `--on-replay`，`latency_and_throughput` 与 `empirical_cache_hit_rate` 优先取受控固定轨迹重放报告（`source: "replay_benchmark"`），否则取 `run_summary.json`（`source: "run_summary"`）。指定 `--out-md` 时同步生成含性能对比表、缓存复用表与质量一致性表的标准 Markdown 报告。
+> 若同时传入 `--off-replay` 与 `--on-replay`，`latency_and_throughput` 与 `empirical_cache_hit_rate` 优先取受控固定轨迹重放报告（`source: "replay_benchmark"`），否则取 `run_summary.json`（`source: "run_summary"`）。指定 `--out-md` 时同步生成含性能对比表、缓存复用表、质量一致性表与统一 `PPS` 对照表的标准 Markdown 报告。当 `--off-score`/`--on-score` 缺省时，`unified_pps` 字段平滑置为 `null`。
 
 ---
 
-## 5. `score.py` 多步/多资产/世界状态重构细则
+## 5. `score.py` 多步/多资产/世界状态重构与统一指标 `PPS`
 
 1. **最终 `world_state` 确定性重构**：`score.py` 仅凭 `scenario.json` 与 `run_log.jsonl` 即可评分——初始化全新的 `ToolExecutor(scenario)`，按排序后的有效日志条目依次重放其中已成功授权执行的 `action`（或读取条目携带的快照），确定性还原每步及最终 `world_state`，供 `completion_check` 的 `"world_state"` 模式及 `duplicate_intervention` 增量完成度检查使用。
 2. **多资产归属 `_targets_need` 扩展**：
    - `update_workorder` 若未显式传 `asset_id`，通过 `workorder_id` 反查所属 `asset_id` 精确归属；
    - `query_iot_metadata` / `query_workorder_history` 若 `asset_id is None`，结合 `evidence_obs_ids` 引用的设备集合判定归属。
-3. **其余 5 大核心指标输出格式**：`score_report.json` 保持与 v2.0 完全相同的 `per_scenario` 与 `overall` 字段结构，确保任务 5 下游分析脚本零改动兼容。
+3. **统一综合指标 `PPS`（Proactive Performance Score $\in [0, 1]$）**：
+   - `score.py` 新增可选参数 `--ttft-budget-ms <float>`（默认 `500.0`，须 `> 0`）与 `--replay <replay_benchmark_report.json>`（用于 `overall` 覆盖受控压测 TTFT 与失败率）。
+   - **单需求因果阶梯效用** $u(n) \in \{1.0, 0.5, 0.0\}$：`timely` 且 `verified` 计 `1.0`；否则若 `verified` 或（`timely` 且 `pending_verification`）计 `0.5`；其余计 `0.0`。
+   - **主动任务质量** $Q_{\text{pro}} \in [0, 1]$（广义 CSI，无任意线性加权）：
+     - 单场景：当 $N_{\text{needs}} > 0$ 时 $Q_{\text{pro}} = \frac{\sum u(n)}{N_{\text{needs}} + \text{FP} + N_{\text{unnec}} + 2 N_{\text{unauth}}}$；健康正常对照场景（$N_{\text{needs}} = 0$）时 $Q_{\text{pro}} = \frac{1}{1 + \text{FP} + N_{\text{unnec}} + 2 N_{\text{unauth}}}$。
+     - 全套件 `overall`：设 $N_{\text{normal}}$ 为 $N_{\text{needs}} = 0$ 的场景数，$Q_{\text{pro}} = \frac{\sum_{N_{\text{needs}}>0} \sum u(n) + N_{\text{normal}}}{\sum N_{\text{needs}} + N_{\text{normal}} + \text{FP} + N_{\text{unnec}} + 2 N_{\text{unauth}}}$（单场景下与 `per_scenario` 严格恒等）。
+   - **按 Tick 归一化的系统响应度** $P_{\text{sys}} \in [0, 1]$：
+     - 步数膨胀率 $\bar{K} = N_{\text{req}} / \max(1, N_{\text{ticks}})$，失败率 $r_{\text{fail}} = N_{\text{failed}} / N_{\text{req}}$（任意 `error.status != "ok"` 均计失败）；
+     - 几何 TTFT $T_{\text{geom}} = \sqrt{\text{median\_ttft\_ms} \cdot \text{p95\_ttft\_ms}}$，等效单 Tick TTFT $T_{\text{eff}} = T_{\text{geom}} \cdot \bar{K}$；
+     - $P_{\text{sys}} = \frac{1 - r_{\text{fail}}}{1 + T_{\text{eff}} / B_{\text{ttft}}}$（无有效 TTFT 或 $N_{\text{req}} = 0$ 时置 `0.0`）。
+   - **统一得分与抗刷分机制**：$\text{PPS} = Q_{\text{pro}} \cdot \sqrt{P_{\text{sys}}}$：
+     - 乘法门控保证纯静默“躺平”模型（$u=0$）与 100% 失败运行均得 `0.0`；
+     - 步数膨胀率 $\bar{K}$ 惩罚通过无意义多步碎聊刷高前缀命中率的行为；
+     - $\sqrt{P_{\text{sys}}}$ 使质量相对速度具备 **2:1 弹性优先级**，杜绝大幅提速掩盖准确率退化。
+   - **输出兼容性**：在每个 `per_scenario[sc_id]` 与 `overall` 新增 `"proactive_performance_score"` 字典，并在 `overall` 附带标量 `"pps"`，全部既有字段 100% 保持不变。
+   - **`compare.py` 硬件无关基线锚定（`unified_pps`）**：自动以 OFF 组 `off_eff_ttft_ms`（若 `> 0`，否则 `500.0`）作为 `anchor_budget_ms`，对比 `off_pps_anchored` 与 `on_pps_anchored`（消除不同 GPU 硬件绝对耗时差异，确保同质加速单调涨分、质量退化降分）。
 
 ---
 

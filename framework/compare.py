@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +27,21 @@ def _empirical_hit_rate(summary: dict[str, Any], replay: dict[str, Any] | None) 
     return round(float(cached) / float(prompt), 6)
 
 
+def _empty_unified_pps() -> dict[str, Any]:
+    return {
+        "off_q_pro": None, "on_q_pro": None,
+        "off_pps_fixed": None, "on_pps_fixed": None,
+        "off_step_inflation": None, "on_step_inflation": None,
+        "off_failure_rate": None, "on_failure_rate": None,
+        "off_eff_ttft_ms": None, "on_eff_ttft_ms": None,
+        "anchor_budget_ms": None,
+        "off_p_sys_anchored": None, "on_p_sys_anchored": None,
+        "off_pps_anchored": None, "on_pps_anchored": None,
+        "anchored_pps_delta": None, "anchored_pps_gain_pct": None,
+        "pps_improved_or_equal": None,
+    }
+
+
 def _load_log_map(log_path: Path) -> dict[tuple[str, int], dict[str, Any]]:
     rows: dict[tuple[str, int], dict[str, Any]] = {}
     with log_path.open("r", encoding="utf-8") as f:
@@ -41,6 +57,7 @@ def _render_markdown(report: dict[str, Any]) -> str:
     ce = report["cache_efficiency"]
     td = report["trajectory_determinism"]
     bp = report["behavioral_parity"]
+    up = report.get("unified_pps") or {}
     he = report["hypothesis_evaluation"]
     lines = [
         "# Cache OFF vs Cache ON Comparison Report",
@@ -69,6 +86,18 @@ def _render_markdown(report: dict[str, Any]) -> str:
         f"- Verified count: OFF=`{bp['off_verified_count']}`, ON=`{bp['on_verified_count']}` (non-regression=`{bp['verified_non_regression']}`)",
         f"- Unnecessary turns: OFF=`{bp['off_unnecessary_turns']}`, ON=`{bp['on_unnecessary_turns']}`",
         f"- Unauthorized count: OFF=`{bp['off_unauthorized_count']}`, ON=`{bp['on_unauthorized_count']}`",
+        "",
+        "## Unified Proactive Performance Score (PPS)",
+        f"- Auto-anchor budget (ms): `{up.get('anchor_budget_ms')}` | PPS improved or equal: `{up.get('pps_improved_or_equal')}`",
+        "",
+        "| Metric | Cache OFF | Cache ON | Delta / Gain |",
+        "| :--- | ---: | ---: | ---: |",
+        f"| Proactive Task Utility ($Q_{{pro}}$) | {up.get('off_q_pro')} | {up.get('on_q_pro')} | — |",
+        f"| Step Inflation Ratio | {up.get('off_step_inflation')} | {up.get('on_step_inflation')} | — |",
+        f"| Effective Tick TTFT (ms) | {up.get('off_eff_ttft_ms')} | {up.get('on_eff_ttft_ms')} | — |",
+        f"| Fixed-Budget PPS | {up.get('off_pps_fixed')} | {up.get('on_pps_fixed')} | — |",
+        f"| Baseline-Anchored $P_{{sys}}$ | {up.get('off_p_sys_anchored')} | {up.get('on_p_sys_anchored')} | — |",
+        f"| Baseline-Anchored PPS | {up.get('off_pps_anchored')} | {up.get('on_pps_anchored')} | {up.get('anchored_pps_delta')} ({up.get('anchored_pps_gain_pct')}%) |",
     ]
     return "\n".join(lines) + "\n"
 
@@ -167,6 +196,62 @@ def compare_runs(
             "off_unauthorized_count": off_unauth, "on_unauthorized_count": on_unauth,
             "quality_parity_pass": quality_pass,
         }
+
+        off_pps_blk = off_ov.get("proactive_performance_score") or {}
+        on_pps_blk = on_ov.get("proactive_performance_score") or {}
+        off_q_pro = off_pps_blk.get("q_pro")
+        on_q_pro = on_pps_blk.get("q_pro")
+        if off_q_pro is not None and on_q_pro is not None:
+            off_step_inf = float(off_pps_blk.get("step_inflation_ratio", 1.0))
+            on_step_inf = float(on_pps_blk.get("step_inflation_ratio", 1.0))
+            if off_rep is not None and on_rep is not None:
+                off_rtot = int(off_rep["aggregate"].get("total_timed_requests") or 0)
+                on_rtot = int(on_rep["aggregate"].get("total_timed_requests") or 0)
+                off_fr = (int(off_rep["aggregate"].get("failed_requests") or 0) / off_rtot) if off_rtot > 0 else 0.0
+                on_fr = (int(on_rep["aggregate"].get("failed_requests") or 0) / on_rtot) if on_rtot > 0 else 0.0
+            else:
+                off_fr = float(off_pps_blk.get("failure_rate") or 0.0)
+                on_fr = float(on_pps_blk.get("failure_rate") or 0.0)
+
+            off_eff = (
+                math.sqrt(max(0.0, float(off_med_ttft)) * max(0.0, float(off_p95_ttft))) * off_step_inf
+                if (off_med_ttft is not None and off_p95_ttft is not None)
+                else None
+            )
+            on_eff = (
+                math.sqrt(max(0.0, float(on_med_ttft)) * max(0.0, float(on_p95_ttft))) * on_step_inf
+                if (on_med_ttft is not None and on_p95_ttft is not None)
+                else None
+            )
+            anchor_budget = off_eff if (off_eff is not None and off_eff > 0.0) else 500.0
+            off_psys_anc = (max(0.0, 1.0 - off_fr) / (1.0 + off_eff / anchor_budget)) if off_eff is not None else 0.0
+            on_psys_anc = (max(0.0, 1.0 - on_fr) / (1.0 + on_eff / anchor_budget)) if on_eff is not None else 0.0
+            off_pps_anc = float(off_q_pro) * math.sqrt(max(0.0, off_psys_anc))
+            on_pps_anc = float(on_q_pro) * math.sqrt(max(0.0, on_psys_anc))
+            anc_delta = on_pps_anc - off_pps_anc
+            anc_gain_pct = round((anc_delta / off_pps_anc) * 100.0, 3) if off_pps_anc > 0 else None
+            unified_pps: dict[str, Any] = {
+                "off_q_pro": round(float(off_q_pro), 6),
+                "on_q_pro": round(float(on_q_pro), 6),
+                "off_pps_fixed": off_pps_blk.get("pps"),
+                "on_pps_fixed": on_pps_blk.get("pps"),
+                "off_step_inflation": round(off_step_inf, 6),
+                "on_step_inflation": round(on_step_inf, 6),
+                "off_failure_rate": round(off_fr, 6),
+                "on_failure_rate": round(on_fr, 6),
+                "off_eff_ttft_ms": round(off_eff, 3) if off_eff is not None else None,
+                "on_eff_ttft_ms": round(on_eff, 3) if on_eff is not None else None,
+                "anchor_budget_ms": round(anchor_budget, 3),
+                "off_p_sys_anchored": round(off_psys_anc, 6),
+                "on_p_sys_anchored": round(on_psys_anc, 6),
+                "off_pps_anchored": round(off_pps_anc, 6),
+                "on_pps_anchored": round(on_pps_anc, 6),
+                "anchored_pps_delta": round(anc_delta, 6),
+                "anchored_pps_gain_pct": anc_gain_pct,
+                "pps_improved_or_equal": on_pps_anc >= off_pps_anc - 1e-6,
+            }
+        else:
+            unified_pps = _empty_unified_pps()
     else:
         quality_pass = True
         behavioral_parity = {
@@ -176,6 +261,7 @@ def compare_runs(
             "off_unauthorized_count": None, "on_unauthorized_count": None,
             "quality_parity_pass": None,
         }
+        unified_pps = _empty_unified_pps()
 
     ttft_met = med_ttft_red is not None and med_ttft_red >= target_ttft_reduction_pct
     report = {
@@ -185,6 +271,7 @@ def compare_runs(
         "cache_efficiency": cache_efficiency,
         "trajectory_determinism": trajectory_determinism,
         "behavioral_parity": behavioral_parity,
+        "unified_pps": unified_pps,
         "hypothesis_evaluation": {
             "ttft_target_met": ttft_met,
             "quality_parity_pass": quality_pass if (off_score_path and on_score_path) else None,
