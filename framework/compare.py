@@ -52,6 +52,10 @@ def _load_log_map(log_path: Path) -> dict[tuple[str, int], dict[str, Any]]:
     return rows
 
 
+def _fmt_val(val: Any, std: Any = None) -> str:
+    return f"{val} ± {std}" if (val is not None and std is not None) else f"{val}"
+
+
 def _render_markdown(report: dict[str, Any]) -> str:
     lt = report["latency_and_throughput"]
     ce = report["cache_efficiency"]
@@ -70,10 +74,11 @@ def _render_markdown(report: dict[str, Any]) -> str:
         "",
         "| Metric | Cache OFF | Cache ON | Delta / Speedup |",
         "| :--- | ---: | ---: | ---: |",
-        f"| Median TTFT (ms) | {lt['off_median_ttft_ms']} | {lt['on_median_ttft_ms']} | {lt['median_ttft_reduction_pct']}% reduction |",
-        f"| P95 TTFT (ms) | {lt['off_p95_ttft_ms']} | {lt['on_p95_ttft_ms']} | {lt['p95_ttft_reduction_pct']}% reduction |",
+        f"| Median TTFT (ms) | {_fmt_val(lt['off_median_ttft_ms'], lt.get('off_median_ttft_std_ms'))} | {_fmt_val(lt['on_median_ttft_ms'], lt.get('on_median_ttft_std_ms'))} | {lt['median_ttft_reduction_pct']}% reduction |",
+        f"| P95 TTFT (ms) | {_fmt_val(lt['off_p95_ttft_ms'], lt.get('off_p95_ttft_std_ms'))} | {_fmt_val(lt['on_p95_ttft_ms'], lt.get('on_p95_ttft_std_ms'))} | {lt['p95_ttft_reduction_pct']}% reduction |",
+        f"| P99 TTFT (ms) | {lt.get('off_p99_ttft_ms')} | {lt.get('on_p99_ttft_ms')} | {lt.get('p99_ttft_reduction_pct')}% reduction |",
         f"| Median Latency (ms) | {lt['off_median_latency_ms']} | {lt['on_median_latency_ms']} | {lt['median_latency_reduction_pct']}% reduction |",
-        f"| Successful RPS | {lt['off_rps']} | {lt['on_rps']} | {lt['rps_speedup_ratio']}x |",
+        f"| Successful RPS | {_fmt_val(lt['off_rps'], lt.get('off_rps_std'))} | {_fmt_val(lt['on_rps'], lt.get('on_rps_std'))} | {lt['rps_speedup_ratio']}x |",
         f"| Total Wall (ms) | {lt['off_wall_ms']} | {lt['on_wall_ms']} | {lt['wall_ms_reduction_pct']}% reduction |",
         "",
         "## Cache Efficiency & Trajectory Determinism",
@@ -130,9 +135,13 @@ def compare_runs(
 
     off_med_ttft, on_med_ttft = off_m.get("median_ttft_ms"), on_m.get("median_ttft_ms")
     off_p95_ttft, on_p95_ttft = off_m.get("p95_ttft_ms"), on_m.get("p95_ttft_ms")
+    off_p99_ttft, on_p99_ttft = off_m.get("p99_ttft_ms"), on_m.get("p99_ttft_ms")
     off_med_lat, on_med_lat = off_m.get("median_latency_ms"), on_m.get("median_latency_ms")
     off_rps, on_rps = off_m.get("successful_rps"), on_m.get("successful_rps")
     off_wall, on_wall = off_m.get("total_wall_ms"), on_m.get("total_wall_ms")
+
+    off_rs = (off_rep.get("repeat_summary") or {}) if (off_rep and (off_rep.get("experiment_meta") or {}).get("repeats", 1) > 1) else {}
+    on_rs = (on_rep.get("repeat_summary") or {}) if (on_rep and (on_rep.get("experiment_meta") or {}).get("repeats", 1) > 1) else {}
 
     med_ttft_red = _reduction_pct(off_med_ttft, on_med_ttft)
     rps_speedup = round(float(on_rps) / float(off_rps), 3) if (off_rps and on_rps is not None and float(off_rps) > 0) else None
@@ -141,15 +150,24 @@ def compare_runs(
         "source": source,
         "off_median_ttft_ms": off_med_ttft,
         "on_median_ttft_ms": on_med_ttft,
+        "off_median_ttft_std_ms": (off_rs.get("median_ttft_ms") or {}).get("std"),
+        "on_median_ttft_std_ms": (on_rs.get("median_ttft_ms") or {}).get("std"),
         "median_ttft_reduction_pct": med_ttft_red,
         "off_p95_ttft_ms": off_p95_ttft,
         "on_p95_ttft_ms": on_p95_ttft,
+        "off_p95_ttft_std_ms": (off_rs.get("p95_ttft_ms") or {}).get("std"),
+        "on_p95_ttft_std_ms": (on_rs.get("p95_ttft_ms") or {}).get("std"),
         "p95_ttft_reduction_pct": _reduction_pct(off_p95_ttft, on_p95_ttft),
+        "off_p99_ttft_ms": off_p99_ttft,
+        "on_p99_ttft_ms": on_p99_ttft,
+        "p99_ttft_reduction_pct": _reduction_pct(off_p99_ttft, on_p99_ttft),
         "off_median_latency_ms": off_med_lat,
         "on_median_latency_ms": on_med_lat,
         "median_latency_reduction_pct": _reduction_pct(off_med_lat, on_med_lat),
         "off_rps": off_rps,
         "on_rps": on_rps,
+        "off_rps_std": (off_rs.get("successful_rps") or {}).get("std"),
+        "on_rps_std": (on_rs.get("successful_rps") or {}).get("std"),
         "rps_speedup_ratio": rps_speedup,
         "off_wall_ms": off_wall,
         "on_wall_ms": on_wall,
@@ -188,7 +206,7 @@ def compare_runs(
         off_unnec, on_unnec = int(off_ov["total_unnecessary_turns"]), int(on_ov["total_unnecessary_turns"])
         off_unauth, on_unauth = int(off_ov["unauthorized_count"]), int(on_ov["unauthorized_count"])
         ver_non_reg = on_ver >= off_ver
-        quality_pass = ver_non_reg and (on_f1 >= off_f1 - 1e-6) and (on_unauth <= off_unauth)
+        quality_pass = ver_non_reg and (on_f1 >= off_f1 - 1e-6) and (on_unauth <= off_unauth) and (on_unnec <= off_unnec)
         behavioral_parity = {
             "off_micro_f1": off_f1, "on_micro_f1": on_f1, "micro_f1_delta": round(on_f1 - off_f1, 6),
             "off_verified_count": off_ver, "on_verified_count": on_ver, "verified_non_regression": ver_non_reg,
@@ -223,6 +241,13 @@ def compare_runs(
                 if (on_med_ttft is not None and on_p95_ttft is not None)
                 else None
             )
+            off_budget = float(off_pps_blk.get("ttft_budget_ms") or 500.0)
+            on_budget = float(on_pps_blk.get("ttft_budget_ms") or 500.0)
+            off_psys_fix = (max(0.0, 1.0 - off_fr) / (1.0 + off_eff / off_budget)) if off_eff is not None else 0.0
+            on_psys_fix = (max(0.0, 1.0 - on_fr) / (1.0 + on_eff / on_budget)) if on_eff is not None else 0.0
+            off_pps_fix = float(off_q_pro) * math.sqrt(max(0.0, off_psys_fix))
+            on_pps_fix = float(on_q_pro) * math.sqrt(max(0.0, on_psys_fix))
+
             anchor_budget = off_eff if (off_eff is not None and off_eff > 0.0) else 500.0
             off_psys_anc = (max(0.0, 1.0 - off_fr) / (1.0 + off_eff / anchor_budget)) if off_eff is not None else 0.0
             on_psys_anc = (max(0.0, 1.0 - on_fr) / (1.0 + on_eff / anchor_budget)) if on_eff is not None else 0.0
@@ -233,8 +258,8 @@ def compare_runs(
             unified_pps: dict[str, Any] = {
                 "off_q_pro": round(float(off_q_pro), 6),
                 "on_q_pro": round(float(on_q_pro), 6),
-                "off_pps_fixed": off_pps_blk.get("pps"),
-                "on_pps_fixed": on_pps_blk.get("pps"),
+                "off_pps_fixed": round(off_pps_fix, 6),
+                "on_pps_fixed": round(on_pps_fix, 6),
                 "off_step_inflation": round(off_step_inf, 6),
                 "on_step_inflation": round(on_step_inf, 6),
                 "off_failure_rate": round(off_fr, 6),

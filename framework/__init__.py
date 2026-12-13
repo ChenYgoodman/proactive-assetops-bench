@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
 SCHEMA_VERSION = "3.0"
@@ -11,8 +11,15 @@ VALID_MODALITIES = {"telemetry", "alarm", "maintenance_log", "workorder_history"
 
 
 def parse_iso_utc(ts: str) -> datetime:
-    """Parse an ISO-8601 UTC timestamp string (Python 3.10 compatible)."""
-    return datetime.fromisoformat(ts.replace("Z", "+00:00"))
+    """Parse an ISO-8601 timestamp string and normalize to UTC-aware datetime (Python 3.10 compatible)."""
+    dt = datetime.fromisoformat(ts.strip().replace("Z", "+00:00"))
+    return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
+
+
+def format_iso_utc(dt: datetime) -> str:
+    """Format a datetime as canonical UTC ISO-8601 (YYYY-MM-DDTHH:MM:SSZ)."""
+    utc_dt = dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
+    return utc_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def get_asset_map(scenario: dict[str, Any]) -> dict[str, dict[str, Any]]:

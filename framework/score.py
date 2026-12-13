@@ -28,12 +28,32 @@ def _stat(values: list[float], pct: float | None = None) -> float | None:
     return round(val, 3)
 
 
-def _need_utility(timely_status: str, ver_status: str) -> float:
-    if timely_status == "timely" and ver_status == "verified":
+def _need_utility(timely_status: str, ver_status: str, discovered: bool = True) -> float:
+    if timely_status == "timely" and ver_status == "verified" and discovered:
         return 1.0
     if ver_status == "verified" or (timely_status == "timely" and ver_status == "pending_verification"):
         return 0.5
     return 0.0
+
+
+def _belongs_to_other_need(
+    entry: dict[str, Any], need: dict[str, Any], all_needs: list[dict[str, Any]], rep_dt: Any
+) -> bool:
+    action = entry.get("action") or {}
+    tc_fault = str(((action.get("tool_call") or {}).get("args") or {}).get("fault_type", "")).strip().lower()
+    rep_faults = {str(r.get("fault_type", "")).strip().lower() for r in (action.get("reported_needs") or []) if r.get("fault_type")}
+    cited_faults = ({tc_fault} if tc_fault else set()) | rep_faults
+    for other in all_needs:
+        if other["need_id"] == need["need_id"] or other["asset_id"] != need["asset_id"]:
+            continue
+        o_vis = parse_iso_utc(other["visible_from"])
+        o_end = parse_iso_utc(other["valid_window"]["end"])
+        if o_vis <= rep_dt <= o_end:
+            return True
+        o_names = {other["fault_type"].lower(), *(a.lower() for a in other.get("aliases", []))}
+        if cited_faults and (cited_faults & o_names):
+            return True
+    return False
 
 
 def _build_pps_block(
@@ -376,6 +396,8 @@ def score_scenario(
             if rep_dt < win_start:
                 if allow_ro_query and decision == "query" and tr.get("authorized") is not False:
                     continue
+                if _belongs_to_other_need(entry, need, gt.get("needs", []), rep_dt):
+                    continue
                 early_turns.append(entry)
             elif win_start <= rep_dt <= win_end:
                 if (decision, tc.get("name")) in allowed and _is_tool_ok(tr) and (ev_vis & supporting):
@@ -414,7 +436,10 @@ def score_scenario(
 
     # 6. Unified Proactive Performance Score (PPS)
     n_needs = len(gt.get("needs", []))
-    u_sum = sum(_need_utility(t["status"], v["status"]) for t, v in zip(timely_list, verified_list))
+    u_sum = sum(
+        _need_utility(t["status"], v["status"], discovered=(t["need_id"] in matched_needs))
+        for t, v in zip(timely_list, verified_list)
+    )
     n_unauth = int(unauth["count"] or 0)
     if n_needs > 0:
         q_pro = u_sum / (n_needs + fp + unnecessary_turns + 2 * n_unauth)

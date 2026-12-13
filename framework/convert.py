@@ -10,12 +10,13 @@ from datetime import timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from framework import SCHEMA_VERSION, VALID_MODALITIES, parse_iso_utc
+from framework import SCHEMA_VERSION, VALID_MODALITIES, format_iso_utc, parse_iso_utc
 
 FORBIDDEN_LABEL_COLUMNS = {
     "label", "anomaly", "is_anomaly", "anomaly_label", "fault",
     "fault_type", "fault_mode", "gt", "ground_truth", "target", "state_label",
 }
+MISSING_VALUE_SENTINELS = {"", "nan", "na", "n/a", "null", "none"}
 DEFAULT_TIMESTAMP_COLS = ("timestamp", "Timestamp", "datetime", "DateTime", "time")
 DEFAULT_METRIC_NAME_COLS = ("metric_name", "metric", "sensor", "tag")
 DEFAULT_METRIC_VAL_COLS = ("metric_value", "value", "reading")
@@ -65,7 +66,7 @@ def _load_telemetry_csv(
     strip_set = {c.strip().lower() for c in (convert_cfg.get("strip_columns") or [])}
     whitelist = set(convert_cfg.get("sensor_columns") or [])
 
-    with csv_path.open("r", encoding="utf-8", newline="") as f:
+    with csv_path.open("r", encoding="utf-8-sig", newline="") as f:
         reader = csv.DictReader(f)
         fields = reader.fieldnames or []
         ts_col = _pick_col(fields, col_map.get("timestamp"), DEFAULT_TIMESTAMP_COLS, csv_path)
@@ -80,7 +81,7 @@ def _load_telemetry_csv(
             for row in reader:
                 payload: dict[str, Any] = {}
                 for orig_col, raw_val in row.items():
-                    if orig_col in meta_cols or raw_val is None or raw_val.strip() == "":
+                    if orig_col in meta_cols or raw_val is None or raw_val.strip().lower() in MISSING_VALUE_SENTINELS:
                         continue
                     mapped_col = metrics_map.get(orig_col, orig_col)
                     if (
@@ -94,7 +95,7 @@ def _load_telemetry_csv(
                         continue
                     payload[mapped_col] = _parse_payload_value(raw_val)
                 obs: dict[str, Any] = {
-                    "release_time": row[ts_col].strip(),
+                    "release_time": format_iso_utc(parse_iso_utc(row[ts_col])),
                     "asset_id": (row.get(asset_col) or "").strip() or default_asset_id,
                     "modality": "telemetry",
                     "source_type": (row.get(src_type_col) or "").strip() or "adapted",
@@ -111,7 +112,7 @@ def _load_telemetry_csv(
         assert m_name_col is not None and m_val_col is not None
         grouped: dict[tuple[str, str, str, str], dict[str, Any]] = {}
         for row in reader:
-            rel_time = row[ts_col].strip()
+            rel_time = format_iso_utc(parse_iso_utc(row[ts_col]))
             aid = (row.get(asset_col) or "").strip() or default_asset_id
             src_type = (row.get(src_type_col) or "").strip() or "adapted"
             src_ref = (row.get(src_ref_col) or "").strip()
@@ -123,7 +124,7 @@ def _load_telemetry_csv(
                 grouped[key] = obs
             orig_m = (row.get(m_name_col) or "").strip()
             raw_v = row.get(m_val_col)
-            if not orig_m or raw_v is None or raw_v.strip() == "":
+            if not orig_m or raw_v is None or raw_v.strip().lower() in MISSING_VALUE_SENTINELS:
                 continue
             mapped_m = metrics_map.get(orig_m, orig_m)
             if (
@@ -194,7 +195,7 @@ def convert_scenario(scenario_dir: Path, out_dir: Path) -> tuple[Path, Path]:
             raise ValueError(f"Zero-leakage assertion failed in {scenario_id}: {sorted(leaked)}")
         obs: dict[str, Any] = {
             "obs_id": f"{scenario_id}:obs:{idx:04d}",
-            "release_time": item["release_time"],
+            "release_time": format_iso_utc(parse_iso_utc(item["release_time"])),
             "asset_id": item["asset_id"],
             "modality": modality,
             "source_type": item.get("source_type", "adapted"),
@@ -237,11 +238,12 @@ def convert_scenario(scenario_dir: Path, out_dir: Path) -> tuple[Path, Path]:
     resolved_needs: list[dict[str, Any]] = []
     for need in gt_spec.get("needs", []):
         need_out = dict(need)
-        supporting_ts = set(need_out.pop("supporting_timestamps", []) or [])
+        supporting_ts = need_out.pop("supporting_timestamps", []) or []
         if supporting_ts:
+            supporting_dts = {parse_iso_utc(ts) for ts in supporting_ts}
             need_out["supporting_obs_ids"] = [
                 o["obs_id"] for o in observations
-                if o["release_time"] in supporting_ts and o["asset_id"] == need_out["asset_id"]
+                if parse_iso_utc(o["release_time"]) in supporting_dts and o["asset_id"] == need_out["asset_id"]
             ]
         elif not need_out.get("supporting_obs_ids"):
             vis_dt, end_dt = parse_iso_utc(need_out["visible_from"]), parse_iso_utc(need_out["valid_window"]["end"])

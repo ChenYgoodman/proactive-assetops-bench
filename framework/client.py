@@ -24,18 +24,35 @@ _RETRYABLE_CONN_ERRORS = (
 
 
 def strip_markdown_fences(text: str) -> str:
-    """Strip a single outer ```json ... ``` or ``` ... ``` fence if present."""
-    stripped = text.strip()
-    m = re.match(r"^```(?:json)?\s*([\s\S]*?)\s*```$", stripped)
-    return m.group(1).strip() if m else stripped
+    """Strip <think>...</think> blocks and extract fenced JSON if present."""
+    cleaned = re.sub(r"(?is)<think>[\s\S]*?</think>", "", text).strip()
+    m = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", cleaned)
+    return m.group(1).strip() if m else cleaned
 
 
 def parse_action_json(raw_text: str) -> tuple[dict[str, Any] | None, str | None]:
     """Parse and strictly validate Architect action JSON from raw model output."""
-    try:
-        obj = json.loads(strip_markdown_fences(raw_text))
-    except json.JSONDecodeError as exc:
-        return None, f"Invalid JSON: {exc}"
+    cleaned = re.sub(r"(?is)<think>[\s\S]*?</think>", "", raw_text).strip()
+    if "<think>" in cleaned.lower():
+        return None, "Unclosed <think> reasoning block"
+
+    fence_m = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", cleaned)
+    if fence_m:
+        try:
+            obj = json.loads(fence_m.group(1).strip())
+        except json.JSONDecodeError as exc:
+            return None, f"Invalid JSON: {exc}"
+    else:
+        start = cleaned.find("{")
+        if start == -1:
+            return None, "Invalid JSON: no JSON object found"
+        try:
+            obj, end = json.JSONDecoder().raw_decode(cleaned, start)
+        except json.JSONDecodeError as exc:
+            return None, f"Invalid JSON: {exc}"
+        if cleaned[end:].strip():
+            return None, "Invalid JSON: trailing non-whitespace content after JSON object"
+
     if not isinstance(obj, dict) or not isinstance(obj.get("decision"), str):
         return None, "Action JSON must be an object with string 'decision'"
 
@@ -79,7 +96,7 @@ class VLLMClient:
         api_key: str = "",
         temperature: float = 0.0,
         max_tokens: int = 256,
-        seed: int = 42,
+        seed: int | None = 42,
         timeout: float = 60.0,
     ) -> None:
         self.base_url = base_url.rstrip("/")
@@ -111,6 +128,9 @@ class VLLMClient:
                 conn.close()
             except Exception:
                 pass
+            with self._lock:
+                if conn in self._all_conns:
+                    self._all_conns.remove(conn)
             self._local.conn = None
 
     def close(self) -> None:
@@ -125,11 +145,14 @@ class VLLMClient:
             self._all_conns.clear()
 
     def generate(self, messages: list[dict[str, str]]) -> dict[str, Any]:
-        payload = json.dumps({
+        payload_dict: dict[str, Any] = {
             "model": self.model, "messages": messages, "temperature": self.temperature,
-            "max_tokens": self.max_tokens, "seed": self.seed,
+            "max_tokens": self.max_tokens,
             "stream": True, "stream_options": {"include_usage": True},
-        }, ensure_ascii=False).encode("utf-8")
+        }
+        if self.seed is not None:
+            payload_dict["seed"] = self.seed
+        payload = json.dumps(payload_dict, ensure_ascii=False).encode("utf-8")
         headers = {"Content-Type": "application/json", "Accept": "text/event-stream", "Connection": "keep-alive"}
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
@@ -173,6 +196,8 @@ class VLLMClient:
                         details = u.get("prompt_tokens_details") or {}
                         if details.get("cached_tokens") is not None:
                             cached_tokens = details["cached_tokens"]
+                        elif u.get("prompt_cache_hit_tokens") is not None:
+                            cached_tokens = u["prompt_cache_hit_tokens"]
                     choices = chunk.get("choices") or []
                     if choices:
                         delta = choices[0].get("delta") or {}

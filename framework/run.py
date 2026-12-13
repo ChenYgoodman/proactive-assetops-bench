@@ -154,7 +154,8 @@ def _run_one_scenario(
             else:
                 sc_fail += 1
 
-            prev_req_id, prev_raw = request_id, resp["raw_response"]
+            prev_req_id = request_id
+            prev_raw = resp["raw_response"] if resp["parse_ok"] else None
             if resp["parse_ok"] and action is not None and action.get("tool_call") is not None:
                 pending_tool_result = tool_result
             seq_idx += 1
@@ -283,6 +284,8 @@ def run_replay(
             client.close()
 
     total_wall_ms = round((time.perf_counter_ns() - total_t0) / 1e6, 3)
+    global_sys_bytes = len(GLOBAL_SYSTEM_PREFIX.encode("utf-8"))
+    cross_session_bytes = max(0, len(per_scenario) - 1) * global_sys_bytes
     summary = {
         "schema_version": SCHEMA_VERSION,
         "run_id": resolved_run_id,
@@ -313,7 +316,9 @@ def run_replay(
             "total_prompt_bytes": total_prompt_bytes,
             "intra_session_shared_prefix_bytes": shared_prefix_bytes,
             "intra_session_reuse_ratio": round(shared_prefix_bytes / total_prompt_bytes, 6) if total_prompt_bytes > 0 else 0.0,
-            "global_system_prefix_bytes": len(GLOBAL_SYSTEM_PREFIX.encode("utf-8")),
+            "global_system_prefix_bytes": global_sys_bytes,
+            "cross_session_system_prefix_bytes": cross_session_bytes,
+            "theoretical_total_reuse_ratio": round((shared_prefix_bytes + cross_session_bytes) / total_prompt_bytes, 6) if total_prompt_bytes > 0 else 0.0,
         },
         "per_scenario": per_scenario,
     }

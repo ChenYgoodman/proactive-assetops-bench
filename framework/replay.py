@@ -1,4 +1,4 @@
-"""CLI 5: Concurrent fixed-trajectory replay benchmarker with strict intra-session ordering."""
+"""CLI 6: Concurrent fixed-trajectory replay benchmarker with strict intra-session ordering."""
 
 from __future__ import annotations
 
@@ -27,9 +27,42 @@ def _stat(values: list[float], pct: float | None = None) -> float | None:
     return round(val, 3)
 
 
-def _run_session(reqs: list[dict[str, Any]], client: MockClient | VLLMClient) -> dict[str, Any]:
+def _mean_std(values: list[float | None]) -> dict[str, float | None]:
+    xs = [float(v) for v in values if v is not None]
+    if not xs:
+        return {"mean": None, "std": None}
+    mean = sum(xs) / len(xs)
+    std = math.sqrt(sum((x - mean) ** 2 for x in xs) / (len(xs) - 1)) if len(xs) > 1 else 0.0
+    return {"mean": round(mean, 3), "std": round(std, 3)}
+
+
+def _tag_messages(messages: list[dict[str, str]], epoch_id: int | None, clone_idx: int | None) -> list[dict[str, str]]:
+    if not messages or (epoch_id is None and clone_idx is None):
+        return messages
+    m0 = messages[0]
+    content = m0["content"]
+    if clone_idx is not None:
+        marker = "SCENARIO_CONTEXT_JSON:"
+        pos = content.find(marker)
+        tag = f"[SESSION_CLONE:{clone_idx:02d}]\n"
+        content = (content[:pos] + tag + content[pos:]) if pos != -1 else (content + "\n" + tag)
+    if epoch_id is not None:
+        content = f"[BENCH_EPOCH:{epoch_id:04d}]\n{content}"
+    return [{"role": m0["role"], "content": content}, *messages[1:]]
+
+
+def _run_session(
+    reqs: list[dict[str, Any]],
+    client: MockClient | VLLMClient,
+    epoch_id: int | None = None,
+    clone_idx: int | None = None,
+) -> dict[str, Any]:
     t0 = time.perf_counter_ns()
-    results = [client.generate(r["messages"]) for r in reqs]
+    results = []
+    for r in reqs:
+        seq_idx = int(r.get("seq_idx", r.get("turn_idx", 0)))
+        res = client.generate(_tag_messages(r["messages"], epoch_id, clone_idx))
+        results.append((seq_idx, res))
     return {"wall_ms": round((time.perf_counter_ns() - t0) / 1e6, 3), "results": results}
 
 
@@ -47,8 +80,13 @@ def run_benchmark(
     gpu_tag: str = "local_cpu",
     dtype: str = "na",
     timeout: float = 60.0,
+    isolate_repeat_cache: bool = True,
+    session_multiplier: int = 1,
 ) -> dict[str, Any]:
     """Replay fixed request trajectories concurrently across sessions while preserving intra-session order."""
+    if session_multiplier < 1:
+        raise ValueError(f"session_multiplier must be >= 1, got {session_multiplier}")
+
     grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
     first_cfg: dict[str, Any] = {}
     with requests_path.open("r", encoding="utf-8") as f:
@@ -60,17 +98,26 @@ def run_benchmark(
                 first_cfg = row.get("inference_config") or {}
             grouped[row["session_id"]].append(row)
 
-    sessions: list[list[dict[str, Any]]] = []
+    base_sessions: list[list[dict[str, Any]]] = []
     for reqs in grouped.values():
         reqs.sort(key=lambda r: (int(r.get("seq_idx", r.get("replay_seq", r.get("turn_idx", 0)))), int(r.get("replay_seq", 0))))
-        sessions.append(reqs)
-    if not sessions:
+        base_sessions.append(reqs)
+    if not base_sessions:
         raise ValueError(f"No sessions found in {requests_path}")
+
+    # Expand sessions if session_multiplier > 1 (preserving shared GLOBAL_SYSTEM_PREFIX across clones)
+    sessions: list[tuple[list[dict[str, Any]], int | None]] = [
+        (sess, c_idx if session_multiplier > 1 else None)
+        for c_idx in range(session_multiplier)
+        for sess in base_sessions
+    ]
+    use_epoch = isolate_repeat_cache and (warmup_sessions > 0 or repeats > 1)
 
     resolved_model = model or first_cfg.get("model") or ("mock-heuristic" if backend == "mock" else "Qwen/Qwen2.5-7B-Instruct")
     temperature = float(first_cfg.get("temperature", 0.0))
     max_tokens = int(first_cfg.get("max_tokens", 256))
-    seed = int(first_cfg.get("seed", 42))
+    raw_seed = first_cfg.get("seed", 42)
+    seed: int | None = int(raw_seed) if raw_seed is not None else None
 
     client: MockClient | VLLMClient
     if backend == "mock":
@@ -80,28 +127,29 @@ def run_benchmark(
     else:
         raise ValueError(f"Unsupported backend: {backend}")
 
-    def _dispatch(sess_list: list[list[dict[str, Any]]]) -> list[dict[str, Any]]:
+    def _dispatch(sess_list: list[tuple[list[dict[str, Any]], int | None]], epoch_id: int | None) -> list[dict[str, Any]]:
         if concurrency <= 1:
-            return [_run_session(s, client) for s in sess_list]
+            return [_run_session(s, client, epoch_id, c_idx) for s, c_idx in sess_list]
         with ThreadPoolExecutor(max_workers=concurrency) as pool:
-            return [f.result() for f in [pool.submit(_run_session, s, client) for s in sess_list]]
+            return [f.result() for f in [pool.submit(_run_session, s, client, epoch_id, c_idx) for s, c_idx in sess_list]]
 
     all_ttft: list[float] = []
     all_lat: list[float] = []
     all_sess_wall: list[float] = []
     repeat_walls: list[float] = []
     repeats_detail: list[dict[str, Any]] = []
+    seq_buckets: dict[int, list[tuple[float | None, int | None, int | None]]] = defaultdict(list)
     tot_reqs = tot_ok = tot_fail = tot_prompt = tot_comp = tot_cached = 0
     saw_cached = False
 
     try:
         if warmup_sessions > 0:
             warmup_list = [sessions[i % len(sessions)] for i in range(warmup_sessions)]
-            _dispatch(warmup_list)
+            _dispatch(warmup_list, 0 if use_epoch else None)
 
         for rep_idx in range(repeats):
             rep_t0 = time.perf_counter_ns()
-            sess_outcomes = _dispatch(sessions)
+            sess_outcomes = _dispatch(sessions, (rep_idx + 1) if use_epoch else None)
             rep_wall = round((time.perf_counter_ns() - rep_t0) / 1e6, 3)
             repeat_walls.append(rep_wall)
 
@@ -111,7 +159,7 @@ def run_benchmark(
             rep_saw_cached = False
             for so in sess_outcomes:
                 all_sess_wall.append(so["wall_ms"])
-                for res in so["results"]:
+                for seq_idx, res in so["results"]:
                     tot_reqs += 1
                     if res["error"]["status"] == "ok":
                         rep_ok += 1
@@ -119,18 +167,21 @@ def run_benchmark(
                     else:
                         rep_fail += 1
                         tot_fail += 1
-                    if res["timing_ms"]["ttft_ms"] is not None:
-                        v = float(res["timing_ms"]["ttft_ms"])
-                        rep_ttft.append(v)
-                        all_ttft.append(v)
+                    t_val = float(res["timing_ms"]["ttft_ms"]) if res["timing_ms"]["ttft_ms"] is not None else None
+                    if t_val is not None:
+                        rep_ttft.append(t_val)
+                        all_ttft.append(t_val)
                     if res["timing_ms"]["latency_ms"] is not None:
                         v = float(res["timing_ms"]["latency_ms"])
                         rep_lat.append(v)
                         all_lat.append(v)
-                    tot_prompt += int(res["usage"].get("prompt_tokens") or 0)
+                    p_tok = res["usage"].get("prompt_tokens")
+                    c_tok = res["usage"].get("cached_tokens")
+                    seq_buckets[seq_idx].append((t_val, int(p_tok) if p_tok is not None else None, int(c_tok) if c_tok is not None else None))
+                    tot_prompt += int(p_tok or 0)
                     tot_comp += int(res["usage"].get("completion_tokens") or 0)
-                    if res["usage"].get("cached_tokens") is not None:
-                        c_val = int(res["usage"]["cached_tokens"])
+                    if c_tok is not None:
+                        c_val = int(c_tok)
                         rep_saw_cached = saw_cached = True
                         rep_cached += c_val
                         tot_cached += c_val
@@ -142,6 +193,7 @@ def run_benchmark(
                 "failed_requests": rep_fail,
                 "median_ttft_ms": _stat(rep_ttft),
                 "p95_ttft_ms": _stat(rep_ttft, 0.95),
+                "p99_ttft_ms": _stat(rep_ttft, 0.99),
                 "median_latency_ms": _stat(rep_lat),
                 "p95_latency_ms": _stat(rep_lat, 0.95),
                 "successful_rps": round(rep_ok / (rep_wall / 1000.0), 2) if rep_wall > 0 else 0.0,
@@ -150,6 +202,20 @@ def run_benchmark(
     finally:
         if isinstance(client, VLLMClient):
             client.close()
+
+    by_seq_idx: dict[str, dict[str, Any]] = {}
+    for k in sorted(seq_buckets):
+        items = seq_buckets[k]
+        ttfts = [t for t, _, _ in items if t is not None]
+        ps = [p for _, p, _ in items if p is not None]
+        cs = [c for _, _, c in items if c is not None]
+        by_seq_idx[str(k)] = {
+            "count": len(items),
+            "median_ttft_ms": _stat(ttfts),
+            "p95_ttft_ms": _stat(ttfts, 0.95),
+            "mean_prompt_tokens": round(sum(ps) / len(ps), 2) if ps else None,
+            "mean_cached_tokens": round(sum(cs) / len(cs), 2) if cs else None,
+        }
 
     total_wall_ms = round(sum(repeat_walls), 3)
     hit_rate = round(tot_cached / tot_prompt, 6) if (saw_cached and tot_prompt > 0) else None
@@ -160,6 +226,9 @@ def run_benchmark(
         "cache_mode": cache_mode,
         "experiment_meta": {
             "concurrency": concurrency,
+            "effective_concurrency": min(concurrency, len(sessions)),
+            "session_multiplier": session_multiplier,
+            "isolate_repeat_cache": isolate_repeat_cache,
             "warmup_sessions": warmup_sessions,
             "repeats": repeats,
             "gpu_tag": gpu_tag,
@@ -167,7 +236,7 @@ def run_benchmark(
         },
         "trajectory_stats": {
             "num_sessions": len(sessions),
-            "requests_per_repeat": sum(len(s) for s in sessions),
+            "requests_per_repeat": sum(len(s) for s, _ in sessions),
         },
         "aggregate": {
             "total_timed_requests": tot_reqs,
@@ -177,6 +246,7 @@ def run_benchmark(
             "mean_repeat_wall_ms": round(total_wall_ms / repeats, 3) if repeats else 0.0,
             "median_ttft_ms": _stat(all_ttft),
             "p95_ttft_ms": _stat(all_ttft, 0.95),
+            "p99_ttft_ms": _stat(all_ttft, 0.99),
             "median_latency_ms": _stat(all_lat),
             "p95_latency_ms": _stat(all_lat, 0.95),
             "mean_session_wall_ms": round(sum(all_sess_wall) / len(all_sess_wall), 3) if all_sess_wall else 0.0,
@@ -189,6 +259,14 @@ def run_benchmark(
                 "cache_hit_rate": hit_rate,
             },
         },
+        "repeat_summary": {
+            "median_ttft_ms": _mean_std([r["median_ttft_ms"] for r in repeats_detail]),
+            "p95_ttft_ms": _mean_std([r["p95_ttft_ms"] for r in repeats_detail]),
+            "p99_ttft_ms": _mean_std([r["p99_ttft_ms"] for r in repeats_detail]),
+            "successful_rps": _mean_std([r["successful_rps"] for r in repeats_detail]),
+            "wall_ms": _mean_std([r["wall_ms"] for r in repeats_detail]),
+        },
+        "by_seq_idx": by_seq_idx,
         "repeats_detail": repeats_detail,
     }
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -207,6 +285,8 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--concurrency", type=int, default=1)
     p.add_argument("--warmup-sessions", type=int, default=0)
     p.add_argument("--repeats", type=int, default=1)
+    p.add_argument("--session-multiplier", type=int, default=1)
+    p.add_argument("--no-isolate-repeat-cache", action="store_false", dest="isolate_repeat_cache")
     p.add_argument("--gpu-tag", default="local_cpu")
     p.add_argument("--dtype", default="na")
     p.add_argument("--timeout", type=float, default=60.0)
@@ -215,6 +295,7 @@ def main(argv: list[str] | None = None) -> None:
     run_benchmark(
         a.requests, a.out, a.backend, a.base_url, a.model, a.api_key, a.cache_mode,
         a.concurrency, a.warmup_sessions, a.repeats, a.gpu_tag, a.dtype, a.timeout,
+        a.isolate_repeat_cache, a.session_multiplier,
     )
 
 

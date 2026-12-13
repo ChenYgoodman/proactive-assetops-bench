@@ -148,6 +148,13 @@ def validate_pair(scenario: dict[str, Any], gt: dict[str, Any]) -> list[str]:
         if nat not in tick_set:
             errors.append(f"no_action_tick '{nat}' not in replay_ticks")
 
+    for wo in (scenario.get("tool_catalog_data") or {}).get("historical_workorders") or []:
+        if isinstance(wo, dict) and wo.get("created_at"):
+            try:
+                parse_iso_utc(str(wo["created_at"]))
+            except Exception as exc:
+                errors.append(f"historical_workorder '{wo.get('workorder_id')}' invalid created_at: {exc}")
+
     for need in gt.get("needs") or []:
         nid = need.get("need_id", "<need>")
         if need.get("asset_id") not in asset_map:
@@ -160,7 +167,10 @@ def validate_pair(scenario: dict[str, Any], gt: dict[str, Any]) -> list[str]:
                 errors.append(f"Need '{nid}' violates visible_from <= valid_window.start <= valid_window.end")
         except Exception as exc:
             errors.append(f"Need '{nid}' has invalid window timestamps: {exc}")
-        for oid in need.get("supporting_obs_ids") or []:
+        supp_ids = need.get("supporting_obs_ids") or []
+        if not supp_ids:
+            errors.append(f"Need '{nid}' supporting_obs_ids must be non-empty")
+        for oid in supp_ids:
             if oid not in obs_ids:
                 errors.append(f"Need '{nid}' supporting_obs_id '{oid}' not in observations")
         for act in need.get("allowed_actions") or []:

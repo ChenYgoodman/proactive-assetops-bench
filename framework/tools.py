@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import bisect
 import math
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
 from framework import VALID_MODALITIES, get_asset_map, parse_iso_utc, recursive_subset_match
@@ -161,7 +161,11 @@ class ToolExecutor:
                 by_id[w["workorder_id"]] = dict(w)
         for w in self.world_state["workorders"]:
             by_id[w["workorder_id"]] = dict(w)
-        return sorted(by_id.values(), key=lambda w: w.get("created_at", ""))
+        min_dt = datetime.min.replace(tzinfo=timezone.utc)
+        return sorted(
+            by_id.values(),
+            key=lambda w: parse_iso_utc(w["created_at"]) if w.get("created_at") else min_dt,
+        )
 
     def _dispatch_builtin(
         self, name: str, args: dict[str, Any], replay_time: str, turn_idx: int, step_idx: int

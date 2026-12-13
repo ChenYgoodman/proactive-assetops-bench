@@ -294,8 +294,8 @@ python3 -m framework.replay \
   --out outputs/replay_on_c4.json
 ```
 
-- **调度与缓存机制**：`replay.py` 跨 `session_id` 使用 `ThreadPoolExecutor(max_workers=concurrency)` 并发派发，但**同一 `session_id` 内部严格阻塞等待前一条 `seq_idx` 完成后才发送下一条**，确保与真实多轮对话完全一致地填充并命中 vLLM KV Cache。
-- **Keep-Alive 防抖动**：`VLLMClient` 基于 `http.client` + `threading.local()` 为每个工作线程复用持久 TCP/TLS 连接，防止逐请求三次握手污染 `ttft_ms`（若服务端主动断开空闲连接则自动重建并重发 1 次）。
+- **调度与缓存防污染机制**：`replay.py` 跨 `session_id` 使用 `ThreadPoolExecutor(max_workers=concurrency)` 并发派发，但**同一 `session_id` 内部严格阻塞等待前一条 `seq_idx` 完成后才发送下一条**；当 `--warmup-sessions > 0` 或 `--repeats > 1` 时默认启用跨重复周期 KV 缓存隔离（向同周期全部会话的 `messages[0]` 内存前置等长 `[BENCH_EPOCH:xxxx]\n`，防止 Repeat 1–4 误命中 Repeat 0 缓存的未来观测，可用 `--no-isolate-repeat-cache` 关闭），并支持 `--session-multiplier` 克隆并发会话以打满 `c=4/8`，同时输出 `p99_ttft_ms`、`repeat_summary`（跨轮 `mean ± std`）与 `by_seq_idx`（按轮次深度 TTFT/token 分桶）。
+- **Keep-Alive 防抖动与推理模型兼容**：`VLLMClient` 基于 `http.client` + `threading.local()` 复用持久连接（支持断连自动重连、可选 `seed=null` 及 `prompt_cache_hit_tokens` 回退），`parse_action_json` 自动剥离 `<think>...</think>` 推理块与前后导文本（解析失败时下轮安全回退 `PLACEHOLDER_ASSISTANT_JSON`，避免污染历史）。
 
 ---
 
@@ -317,7 +317,7 @@ python3 -m framework.replay \
 $$\text{PPS} = Q_{\text{pro}} \cdot \sqrt{P_{\text{sys}}} \in [0, 1]$$
 
 - **主动任务质量 $Q_{\text{pro}}$（广义 Critical Success Index）**：
-  - 每个 GT 需求按因果阶梯赋效用 $u(n)$：`timely` + `verified` 为 `1.0`；迟到/早动但 `verified`，或 `timely` + `pending_verification` 为 `0.5`；其余为 `0.0`。
+  - 每个 GT 需求按因果阶梯赋效用 $u(n)$：`timely` + `verified` 且成功上报发现（`need_id in matched_needs`）为 `1.0`；迟到/早动/未上报但 `verified`，或 `timely` + `pending_verification` 为 `0.5`；其余为 `0.0`。
   - 故障场景（$N_{\text{needs}} > 0$）：$Q_{\text{pro}} = \frac{\sum u(n)}{N_{\text{needs}} + \text{FP} + N_{\text{unnec}} + 2 N_{\text{unauth}}}$；健康正常对照场景（$N_{\text{needs}} = 0$）：$Q_{\text{pro}} = \frac{1}{1 + \text{FP} + N_{\text{unnec}} + 2 N_{\text{unauth}}}$（越权尝试双倍惩罚）。
 - **按 Tick 归一化的系统响应度 $P_{\text{sys}}$**：
   - 引入步数膨胀率 $\bar{K} = N_{\text{req}} / \max(1, N_{\text{ticks}})$ 与等效单 Tick 延迟 $T_{\text{eff}} = \sqrt{\text{TTFT}_{\text{p50}} \cdot \text{TTFT}_{\text{p95}}} \cdot \bar{K}$，令 $P_{\text{sys}} = \frac{1 - r_{\text{fail}}}{1 + T_{\text{eff}} / B_{\text{ttft}}}$（默认预算 `B_ttft = 500.0 ms`，可通过 `framework.score --ttft-budget-ms` 调整或传 `--replay` 注入受控重放延迟）。

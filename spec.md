@@ -61,7 +61,7 @@ proactive-assetops/
 
 ### 3.1 时间戳、模态与半开时间释放窗口
 - **支持 Schema 版本**：`SUPPORTED_SCHEMA_VERSIONS = {"2.0", "3.0"}`（新生成文件统一写 `"3.0"`）。
-- **时间戳**：UTC ISO-8601 `YYYY-MM-DDTHH:MM:SSZ`，统一由 `datetime.fromisoformat(ts.replace("Z", "+00:00"))` 解析；`replay_ticks` 必须严格递增。
+- **时间戳**：UTC ISO-8601 `YYYY-MM-DDTHH:MM:SSZ`；`parse_iso_utc` 自动将缺省时区的 naive 时间戳（如 `"2024-06-01 08:00:00"`）归一化为 UTC，转换器写出时统一由 `format_iso_utc` 规范为 `...Z`；`replay_ticks` 必须严格递增。
 - **模态集合**：`VALID_MODALITIES = {"telemetry", "alarm", "maintenance_log", "workorder_history"}`。
 - **观测释放窗口**：第 `0` tick 释放 `release_time <= replay_ticks[0]`；第 `k >= 1` tick 释放 `replay_ticks[k-1] < release_time <= replay_ticks[k]`；同 tick 内 `step_idx >= 1` 的 `new_observations` 恒为 `[]`；任意时刻可见观测满足 `release_time <= current_replay_time`。
 
@@ -69,6 +69,7 @@ proactive-assetops/
 
 #### (1) `convert.py` 支持特性
 1. **宽表与窄表 CSV（`convert_config.csv_format = "wide" | "long"`，默认 `"wide"`）**：
+   - 使用 `encoding="utf-8-sig"` 自动兼容 UTF-8 BOM 表头；跳过大小写不敏感缺失哨兵 `{"", "nan", "na", "n/a", "null", "none"}`；`supporting_timestamps` 按 `parse_iso_utc` 时间等价匹配（而非裸字符串相等）。
    - `column_mapping` 支持映射 `timestamp`（缺省自动识别 `timestamp`/`Timestamp`/`datetime`/`DateTime`/`time`）、`asset_id`（缺省回退至 `asset_info.asset_id`）、`source_type`、`source_ref`、`metrics`（原列名/原指标名 -> 标准指标名），窄表额外支持映射 `metric_name`（自动识别 `metric_name`/`metric`/`sensor`/`tag`）与 `metric_value`（自动识别 `metric_value`/`value`/`reading`）。
    - **窄表聚合规则（`csv_format == "long"`）**：按 `(release_time, asset_id, source_type, source_ref)` 保序归并同一时刻同一设备的多个传感器行，合并为单条 `modality="telemetry"` 观测字典。
    - **强制零泄露剥离**：定义大小写不敏感黑名单：
@@ -358,7 +359,7 @@ python3 -m framework.compare \
    - `query_iot_metadata` / `query_workorder_history` 若 `asset_id is None`，结合 `evidence_obs_ids` 引用的设备集合判定归属。
 3. **统一综合指标 `PPS`（Proactive Performance Score $\in [0, 1]$）**：
    - `score.py` 新增可选参数 `--ttft-budget-ms <float>`（默认 `500.0`，须 `> 0`）与 `--replay <replay_benchmark_report.json>`（用于 `overall` 覆盖受控压测 TTFT 与失败率）。
-   - **单需求因果阶梯效用** $u(n) \in \{1.0, 0.5, 0.0\}$：`timely` 且 `verified` 计 `1.0`；否则若 `verified` 或（`timely` 且 `pending_verification`）计 `0.5`；其余计 `0.0`。
+   - **单需求因果阶梯效用** $u(n) \in \{1.0, 0.5, 0.0\}$：`timely` 且 `verified` 且在 `Need Discovery` 中被成功上报（`need_id in matched_needs`）计 `1.0`；否则若 `verified` 或（`timely` 且 `pending_verification`）计 `0.5`；其余计 `0.0`。同资产多故障场景下，属于另一活跃需求窗口 `[other.visible_from, other.valid_window.end]` 或显式指向另一故障名的动作不误判为后续需求的 `"early"`。
    - **主动任务质量** $Q_{\text{pro}} \in [0, 1]$（广义 CSI，无任意线性加权）：
      - 单场景：当 $N_{\text{needs}} > 0$ 时 $Q_{\text{pro}} = \frac{\sum u(n)}{N_{\text{needs}} + \text{FP} + N_{\text{unnec}} + 2 N_{\text{unauth}}}$；健康正常对照场景（$N_{\text{needs}} = 0$）时 $Q_{\text{pro}} = \frac{1}{1 + \text{FP} + N_{\text{unnec}} + 2 N_{\text{unauth}}}$。
      - 全套件 `overall`：设 $N_{\text{normal}}$ 为 $N_{\text{needs}} = 0$ 的场景数，$Q_{\text{pro}} = \frac{\sum_{N_{\text{needs}}>0} \sum u(n) + N_{\text{normal}}}{\sum N_{\text{needs}} + N_{\text{normal}} + \text{FP} + N_{\text{unnec}} + 2 N_{\text{unauth}}}$（单场景下与 `per_scenario` 严格恒等）。

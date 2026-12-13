@@ -1,4 +1,4 @@
-"""CLI 4: Stream-export replay_requests.jsonl and exported_actions.jsonl from run_log.jsonl."""
+"""CLI 5: Stream-export replay_requests.jsonl and exported_actions.jsonl from run_log.jsonl."""
 
 from __future__ import annotations
 
