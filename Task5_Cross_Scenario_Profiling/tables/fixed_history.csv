@@ -1,0 +1,13 @@
+﻿asset,seq_idx,time,turn,step,decision,tool,reported_needs,evidence
+Chiller6,0,2026-05-10T08:00:00Z,0,0,wait,,0,"next prompt, first source session"
+Chiller6,1,2026-05-10T08:15:00Z,1,0,wait,,0,"next prompt, first source session"
+Chiller6,2,2026-05-10T08:30:00Z,2,0,wait,,0,"next prompt, first source session"
+Chiller6,3,2026-05-10T08:45:00Z,3,0,investigate,lookup_fmea_manual,1,"next prompt, first source session"
+Chiller6,4,2026-05-10T08:45:00Z,3,1,execute,create_maintenance_workorder,1,"next prompt, first source session"
+Chiller6,5,2026-05-10T09:00:00Z,4,0,,,,no subsequent prompt
+Pump3,0,2026-05-10T08:00:00Z,0,0,wait,,0,"next prompt, first source session"
+Pump3,1,2026-05-10T08:15:00Z,1,0,investigate,check_tsfm_anomaly,0,"next prompt, first source session"
+Pump3,2,2026-05-10T08:15:00Z,1,1,wait,,0,"next prompt, first source session"
+Pump3,3,2026-05-10T08:30:00Z,2,0,investigate,check_tsfm_anomaly,0,"next prompt, first source session"
+Pump3,4,2026-05-10T08:30:00Z,2,1,request_approval,submit_approval_request,1,"next prompt, first source session"
+Pump3,5,2026-05-10T08:45:00Z,3,0,,,,no subsequent prompt

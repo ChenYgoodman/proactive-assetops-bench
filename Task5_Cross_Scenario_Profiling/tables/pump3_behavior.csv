@@ -1,0 +1,7 @@
+﻿run,micro_need_discovery_f1,total_unnecessary_turns,total_ticks,unnecessary_rate,timely_count,verified_count,unauthorized_count,total_api_or_parse_failures,pps,q_pro,first,verification,tools,order,tool_ms,llm_ms
+off_s3_r1,1.0,1,4,0.25,0,0,0,0,0.0,0.0,2026-05-10T08:15:00Z,pending_verification,check_tsfm_anomaly > check_tsfm_anomaly > submit_approval_request > create_urgent_shutdown_workorder,WO-3-0,0.308,55080.001
+off_s3_r2,1.0,1,4,0.25,0,0,0,0,0.0,0.0,2026-05-10T08:15:00Z,pending_verification,check_tsfm_anomaly > check_tsfm_anomaly > submit_approval_request > create_urgent_shutdown_workorder,WO-3-0,0.248,51283.231
+off_s3_r3,1.0,1,4,0.25,0,0,0,0,0.0,0.0,2026-05-10T08:15:00Z,pending_verification,check_tsfm_anomaly > check_tsfm_anomaly > submit_approval_request > create_urgent_shutdown_workorder,WO-3-0,0.25,53067.782
+off_s3_r4,1.0,1,4,0.25,0,0,0,0,0.0,0.0,2026-05-10T08:15:00Z,pending_verification,check_tsfm_anomaly > check_tsfm_anomaly > submit_approval_request > create_urgent_shutdown_workorder,WO-3-0,0.243,52769.926999999996
+off_s3_r5,1.0,1,4,0.25,0,0,0,0,0.0,0.0,2026-05-10T08:15:00Z,pending_verification,check_tsfm_anomaly > check_tsfm_anomaly > submit_approval_request > create_urgent_shutdown_workorder,WO-3-0,0.22,52386.931
+on_s3_r1,1.0,1,4,0.25,0,0,0,0,0.0,0.0,2026-05-10T08:15:00Z,pending_verification,check_tsfm_anomaly > check_tsfm_anomaly > submit_approval_request > create_urgent_shutdown_workorder,WO-3-0,0.264,46048.984000000004
