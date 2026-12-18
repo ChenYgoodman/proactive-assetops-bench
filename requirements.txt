@@ -1,0 +1,17 @@
+# ---------------------------------------------------------------------------
+# Proactive AssetOpsBench (Team 16) - requirements
+#
+# Core benchmark harness (framework/, tests/, scripts/quickstart.sh):
+#   ZERO external pip packages. Python standard library only, Python >= 3.10.
+#   Reported harness numbers (peak RSS, prefix reuse, 10/10 tests) were measured
+#   with CPython 3.12.2 on macOS. `pip install -r requirements.txt` is a no-op.
+# ---------------------------------------------------------------------------
+
+# --- Optional: GPU serving for the Cache OFF / Cache ON experiments --------
+# Runs on the GPU node, not imported by framework/ (the harness talks to the
+# OpenAI-compatible HTTP endpoint via http.client).
+# vllm==<TBD - Teammates: exact version used for the reported GPU results>
+# torch==<TBD - Teammates>
+
+# --- Optional: experiment tracking / dashboard ------------------------------
+# wandb==<TBD - Teammates: exact version used for the public dashboard>
