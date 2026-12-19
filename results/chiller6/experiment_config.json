@@ -1,0 +1,216 @@
+{
+  "runner_version": "complete-aligned-timing-2",
+  "upstream_commit": "7902d637ba8f7c300d52d338b9fd19b4921967f0",
+  "phase": "formal",
+  "plan": [
+    {
+      "trial_idx": 1,
+      "cache_mode": "on",
+      "concurrency": 8
+    },
+    {
+      "trial_idx": 1,
+      "cache_mode": "on",
+      "concurrency": 4
+    },
+    {
+      "trial_idx": 1,
+      "cache_mode": "on",
+      "concurrency": 1
+    },
+    {
+      "trial_idx": 1,
+      "cache_mode": "off",
+      "concurrency": 8
+    },
+    {
+      "trial_idx": 1,
+      "cache_mode": "off",
+      "concurrency": 4
+    },
+    {
+      "trial_idx": 1,
+      "cache_mode": "off",
+      "concurrency": 1
+    },
+    {
+      "trial_idx": 2,
+      "cache_mode": "off",
+      "concurrency": 1
+    },
+    {
+      "trial_idx": 2,
+      "cache_mode": "off",
+      "concurrency": 4
+    },
+    {
+      "trial_idx": 2,
+      "cache_mode": "off",
+      "concurrency": 8
+    },
+    {
+      "trial_idx": 2,
+      "cache_mode": "on",
+      "concurrency": 1
+    },
+    {
+      "trial_idx": 2,
+      "cache_mode": "on",
+      "concurrency": 4
+    },
+    {
+      "trial_idx": 2,
+      "cache_mode": "on",
+      "concurrency": 8
+    },
+    {
+      "trial_idx": 3,
+      "cache_mode": "on",
+      "concurrency": 4
+    },
+    {
+      "trial_idx": 3,
+      "cache_mode": "on",
+      "concurrency": 8
+    },
+    {
+      "trial_idx": 3,
+      "cache_mode": "on",
+      "concurrency": 1
+    },
+    {
+      "trial_idx": 3,
+      "cache_mode": "off",
+      "concurrency": 4
+    },
+    {
+      "trial_idx": 3,
+      "cache_mode": "off",
+      "concurrency": 8
+    },
+    {
+      "trial_idx": 3,
+      "cache_mode": "off",
+      "concurrency": 1
+    },
+    {
+      "trial_idx": 4,
+      "cache_mode": "off",
+      "concurrency": 8
+    },
+    {
+      "trial_idx": 4,
+      "cache_mode": "off",
+      "concurrency": 1
+    },
+    {
+      "trial_idx": 4,
+      "cache_mode": "off",
+      "concurrency": 4
+    },
+    {
+      "trial_idx": 4,
+      "cache_mode": "on",
+      "concurrency": 8
+    },
+    {
+      "trial_idx": 4,
+      "cache_mode": "on",
+      "concurrency": 1
+    },
+    {
+      "trial_idx": 4,
+      "cache_mode": "on",
+      "concurrency": 4
+    },
+    {
+      "trial_idx": 5,
+      "cache_mode": "on",
+      "concurrency": 1
+    },
+    {
+      "trial_idx": 5,
+      "cache_mode": "on",
+      "concurrency": 8
+    },
+    {
+      "trial_idx": 5,
+      "cache_mode": "on",
+      "concurrency": 4
+    },
+    {
+      "trial_idx": 5,
+      "cache_mode": "off",
+      "concurrency": 1
+    },
+    {
+      "trial_idx": 5,
+      "cache_mode": "off",
+      "concurrency": 8
+    },
+    {
+      "trial_idx": 5,
+      "cache_mode": "off",
+      "concurrency": 4
+    }
+  ],
+  "repo": "/home/rt3065/hpml-assetops/proactive-assetops-final",
+  "command": [
+    "/home/rt3065/HPML_Complete_Run/timing_runner.py",
+    "--repo",
+    "/home/rt3065/hpml-assetops/proactive-assetops-final",
+    "--source-run",
+    "/home/rt3065/hpml-assetops/proactive-assetops-final/outputs/complete_new_20261214_045814_4cbc25f4/fresh_off",
+    "--legacy-runner",
+    "/home/rt3065/HPML_Complete_Run/legacy_serving_runner.py",
+    "--phase",
+    "formal",
+    "--out-dir",
+    "/home/rt3065/hpml-assetops/proactive-assetops-final/outputs/complete_new_20261214_045814_4cbc25f4/aligned_formal"
+  ],
+  "python": "3.12.3 (main, Aug 31 2026, 10:18:26) [GCC 13.3.0]",
+  "package_versions": {
+    "vllm": "0.10.2",
+    "torch": "2.8.0",
+    "triton": "3.4.0",
+    "xformers": "0.0.32.post1",
+    "transformers": "4.55.2"
+  },
+  "model_revision": "b25037543e9394b818fdfca67ab2a00ecc7dd641",
+  "source_run": "/home/rt3065/hpml-assetops/proactive-assetops-final/outputs/complete_new_20261214_045814_4cbc25f4/fresh_off",
+  "source_log_sha256": "2c4d87b40abbb296781ea58d0ccfb586b56e48eb6ea774f13286c476e2f12d6d",
+  "legacy_runner_sha256": "182d7f0f2ea024b10b3acde25fb0779f8ef64a3f5b29b74fcec4d9f0aa6fd10a",
+  "source_sha256": {
+    "framework/tools.py": "8e197046957940dc0c54108df56e458027291247296fc28d87e523e3ec383ce2",
+    "framework/prompt.py": "5a13645f6975d34353db1f10e5721c07547b6575ad57f14ce15ed860a6c7462a",
+    "framework/client.py": "b374733db909042e9d7b542b123d0afdaaf8912f2a73c78ee2df06102c3e962e",
+    "framework/run.py": "43487bfa3775c40b156e22dd01e6997a0b19b05118764d5478ab9da7ac347079",
+    "framework/score.py": "264e6a988e22acc741161c51e8479dae34fb1cb8b205741f12298120863ec73b",
+    "framework/__init__.py": "bb5a1fcdaf0a6738df385dc33e178472e624c84e2b201300894d382d8958a790",
+    "framework/validate.py": "edf7358df42b8b24ac2b537038d5fb5f91b0689f269799a8e56075cbd1ed6497",
+    "framework/compare.py": "4bd2d0788a6c3a14fef0895574243cbed0fbeb9b73f7a823e940d5a14539dd98",
+    "framework/convert.py": "75e9d40411237cb36dc461c716b876894184412a3145cf747be4a710cd5d6b93",
+    "framework/replay.py": "68b399c3c7c4f13af43d723ea00eaeaa9adbe525328c1380eeefcce9f706695f",
+    "framework/export.py": "85c82b92665acff61ce50c65d132c3b63060f4bd37badab47733e21fdd89cabd"
+  },
+  "model_config": {
+    "model": "Qwen/Qwen2.5-7B-Instruct-AWQ",
+    "temperature": 0,
+    "max_tokens": 2048,
+    "seed": 42
+  },
+  "max_steps_per_tick": 3,
+  "session_multiplier": 10,
+  "kernel_sha256": "6c4a29ec91daca81452aadc96ca48417f917cffbe78177a1a7ea37a44524aafa",
+  "quality": "OFF source is newly aligned preflight, rescored here; ON is a fresh closed-loop validation",
+  "timing": "Newest framework.replay; raw recording included in group RPS; two external short warmup waves; verified cache reset before EVERY timed group",
+  "repeats": "Physical cache reset isolates each group; upstream replay repeats=1 and warmup_sessions=0, so no epoch prefix is injected",
+  "statistics": "Pooled request percentiles plus per-repeat mean/sample-std; one-pair smoke is pipeline validation only",
+  "scope": "Single Chiller6 development episode; duplicate need reports remain visible procedure flags",
+  "cached_tokens": "Missing usage values remain null; raw server metrics saved separately",
+  "vm_shutdown": false,
+  "check_only": false,
+  "workload_sha256": "84ba82f4227ab66d74e7a20045b13cfbb96aa2bd9d70fb73c9df0943833cc1cf",
+  "requests_per_group": 60,
+  "legacy_behavior_scores_copied": false
+}

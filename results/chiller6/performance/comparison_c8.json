@@ -1,0 +1,80 @@
+{
+  "schema_version": "3.0",
+  "target_ttft_reduction_pct": 20.0,
+  "latency_and_throughput": {
+    "source": "replay_benchmark",
+    "off_median_ttft_ms": 9882.524,
+    "on_median_ttft_ms": 10923.653,
+    "off_median_ttft_std_ms": 1181.328,
+    "on_median_ttft_std_ms": 2649.507,
+    "median_ttft_reduction_pct": -10.535,
+    "off_p95_ttft_ms": 23578.548,
+    "on_p95_ttft_ms": 25933.865,
+    "off_p95_ttft_std_ms": 1863.565,
+    "on_p95_ttft_std_ms": 946.506,
+    "p95_ttft_reduction_pct": -9.989,
+    "off_p99_ttft_ms": 27562.505,
+    "on_p99_ttft_ms": 26018.881,
+    "p99_ttft_reduction_pct": 5.6,
+    "off_median_latency_ms": 24853.483,
+    "on_median_latency_ms": 28499.755,
+    "median_latency_reduction_pct": -14.671,
+    "off_rps": 0.253703,
+    "on_rps": 0.268597,
+    "off_rps_std": 0.0,
+    "on_rps_std": 0.002,
+    "rps_speedup_ratio": 1.059,
+    "off_wall_ms": 1182483.759,
+    "on_wall_ms": 1116912.878,
+    "wall_ms_reduction_pct": 5.545
+  },
+  "cache_efficiency": {
+    "theoretical_intra_session_reuse_ratio": 0.769919,
+    "off_empirical_cache_hit_rate": null,
+    "on_empirical_cache_hit_rate": null
+  },
+  "trajectory_determinism": {
+    "paired_requests": 6,
+    "total_max_requests": 6,
+    "exact_request_match_rate": 1.0,
+    "action_agreement_rate": 1.0
+  },
+  "behavioral_parity": {
+    "off_micro_f1": 1.0,
+    "on_micro_f1": 1.0,
+    "micro_f1_delta": 0.0,
+    "off_verified_count": 1,
+    "on_verified_count": 1,
+    "verified_non_regression": true,
+    "off_unnecessary_turns": 0,
+    "on_unnecessary_turns": 0,
+    "off_unauthorized_count": 0,
+    "on_unauthorized_count": 0,
+    "quality_parity_pass": true
+  },
+  "unified_pps": {
+    "off_q_pro": 1.0,
+    "on_q_pro": 1.0,
+    "off_pps_fixed": 0.163005,
+    "on_pps_fixed": 0.155427,
+    "off_step_inflation": 1.2,
+    "on_step_inflation": 1.2,
+    "off_failure_rate": 0.0,
+    "on_failure_rate": 0.0,
+    "off_eff_ttft_ms": 18317.817,
+    "on_eff_ttft_ms": 20197.556,
+    "anchor_budget_ms": 18317.817,
+    "off_p_sys_anchored": 0.5,
+    "on_p_sys_anchored": 0.475598,
+    "off_pps_anchored": 0.707107,
+    "on_pps_anchored": 0.689636,
+    "anchored_pps_delta": -0.017471,
+    "anchored_pps_gain_pct": -2.471,
+    "pps_improved_or_equal": false
+  },
+  "hypothesis_evaluation": {
+    "ttft_target_met": false,
+    "quality_parity_pass": true,
+    "overall_hypothesis_pass": false
+  }
+}
