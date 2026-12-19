@@ -14,7 +14,7 @@
 - **Members:**
   - Haocheng Lu (hl4072, GitHub: [@HaochengLu](https://github.com/HaochengLu)): benchmark infrastructure, prefix-cache replay and concurrency harness, unified `PPS` metric
   - Ran Tao (rt3065, GitHub: [@TAO-0403](https://github.com/TAO-0403)): Chiller6 live experiments, proactive behavior evaluation, and results analysis
-  - [TBD — Teammates] ([UNI], GitHub: [@handle]): [main contribution]
+  - Chen Yang (cy2882, GitHub: [@ChenYgoodman](https://github.com/ChenYgoodman)): cross-scenario inference performance analysis, GPU kernel profiling, latency breakdown, and APC optimization evaluation
   - [TBD — Teammates] ([UNI], GitHub: [@handle]): [main contribution]
 
 ### Contribution Statements
