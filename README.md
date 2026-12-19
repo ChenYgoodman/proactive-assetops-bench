@@ -13,12 +13,14 @@
 - **Team ID:** 16
 - **Members:**
   - Haocheng Lu (hl4072, GitHub: [@HaochengLu](https://github.com/HaochengLu)): benchmark infrastructure, prefix-cache replay and concurrency harness, unified `PPS` metric
+  - Ran Tao (rt3065, GitHub: [@TAO-0403](https://github.com/TAO-0403)): Chiller6 live experiments, proactive behavior evaluation, and results analysis
   - [TBD — Teammates] ([UNI], GitHub: [@handle]): [main contribution]
   - [TBD — Teammates] ([UNI], GitHub: [@handle]): [main contribution]
 
 ### Contribution Statements
 
 - **Haocheng Lu:** I designed and built the benchmark infrastructure in `framework/`: the seven standard-library-only CLIs (`convert`, `validate`, `run`, `score`, `export`, `replay`, `compare`), the 10 built-in tools across four expert domains (`framework/tools.py`), and the unit tests in `tests/test_pipeline.py`. I designed the append-only, byte-stable prompt layout that makes multi-turn replay prefix-cache friendly, and the session-ordered concurrent replay harness with cross-repeat KV-cache epoch isolation and a keep-alive streaming client (`framework/replay.py`, `framework/client.py`, `framework/prompt.py`). I defined the unified Proactive Performance Score (`PPS`) in `framework/score.py` and its hardware-invariant, baseline-anchored form in `framework/compare.py`. I led workflow steps 01–02 (reproducible baseline harness and measurement tooling) and step 07 (correctness and quality validation) for the team.
+- **Ran Tao:** I conducted the Chiller6 live-agent experiments using Qwen2.5-7B-Instruct-AWQ with prefix caching OFF and ON. I analyzed proactive behavior across Chiller6 and Pump3, examining need discovery, intervention timing, task verification, unnecessary interventions, and approval handling. I prepared the proactive behavior evaluation section of the final report and contributed the corresponding results analysis to the final presentation.
 - **[TBD — Teammates]:** [statement]
 - **[TBD — Teammates]:** [statement]
 
@@ -237,6 +239,7 @@ bash scripts/quickstart.sh                 # 7 CLIs end to end; prints Q_pro, PP
 | Tool | What we used it for | Files or sections affected | How we checked the result |
 | --- | --- | --- | --- |
 | Google Antigravity coding agents (Gemini / Claude models) — Haocheng Lu | Code review and audit suggestions, debugging help, test scaffolding, README formatting and slide layout | `framework/`, `tests/test_pipeline.py`, `README.md`, `docs/README_ZH.md`, `deliverables/Team16_HaochengLu_Benchmark_PPS.*` | Read and revised every change, re-ran the 10 unit tests and the full 7-CLI pipeline, re-measured RSS and prefix reuse by hand |
+| ChatGPT — Ran Tao | Assistance with experiment setup and debugging, interpretation of logs and metrics, drafting code and formatting slides | Chiller6 experiment workflow; proactive behavior evaluation; README contributions | Reviewed experiment outputs and scoring records, checked reported values against the results |
 | [TBD — Teammates] | [TBD — Teammates] | [TBD — Teammates] | [TBD — Teammates] |
 
 By submitting, the team confirms that the analysis, interpretations, and conclusions are our own and that all AI assistance is disclosed above.
