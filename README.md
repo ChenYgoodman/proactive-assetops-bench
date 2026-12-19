@@ -20,7 +20,7 @@
 ### Contribution Statements
 
 - **Haocheng Lu:** I designed and built the benchmark infrastructure in `framework/`: the seven standard-library-only CLIs (`convert`, `validate`, `run`, `score`, `export`, `replay`, `compare`), the 10 built-in tools across four expert domains (`framework/tools.py`), and the unit tests in `tests/test_pipeline.py`. I designed the append-only, byte-stable prompt layout that makes multi-turn replay prefix-cache friendly, and the session-ordered concurrent replay harness with cross-repeat KV-cache epoch isolation and a keep-alive streaming client (`framework/replay.py`, `framework/client.py`, `framework/prompt.py`). I defined the unified Proactive Performance Score (`PPS`) in `framework/score.py` and its hardware-invariant, baseline-anchored form in `framework/compare.py`. I led workflow steps 01–02 (reproducible baseline harness and measurement tooling) and step 07 (correctness and quality validation) for the team.
-- **Ran Tao:** I conducted the Chiller6 cache-OFF/ON live-agent and performance experiments and prepared the supporting experiment and profiling scripts in [experiments/chiller6](experiments/chiller6/). I analyzed proactive behavior across Chiller6 and Pump3, examining need discovery, intervention timing, task verification, unnecessary interventions, and approval handling. I wrote the proactive behavior evaluation section of the final report and contributed the corresponding analysis to the final presentation.
+- **Ran Tao:** I conducted the Chiller6 cache-OFF/ON experiments, collecting both proactive behavior and performance data. I analyzed proactive behavior across Chiller6 and Pump3, examining need discovery, intervention timing, task verification, unnecessary interventions, and approval handling. I wrote the proactive behavior evaluation section of the final report and contributed the corresponding analysis to the final presentation. Performance data were handed over to teammates for analysis.
 - **[TBD — Teammates]:** [statement]
 - **[TBD — Teammates]:** [statement]
 
@@ -97,6 +97,8 @@ Live evaluation includes one OFF and one ON episode for Chiller6, and five OFF a
 
 Both scenarios create the intended work order. Pump3 intervenes early and remains pending verification despite creating an approved urgent work order. Chiller6 does not test an approval constraint. Matching metrics in these limited episodes do not establish general behavioral equivalence.
 
+Chiller6 behavior evidence: [OFF score](results/chiller6/behavior_off/score_report.json), [ON score](results/chiller6/behavior_on/score_report.json), [OFF log](results/chiller6/behavior_off/run_log.jsonl), and [ON log](results/chiller6/behavior_on/run_log.jsonl).
+
 ### Unified metric: Proactive Performance Score
 
 `PPS = Q_pro × √P_sys ∈ [0, 1]`
@@ -136,7 +138,8 @@ Both scenarios create the intended work order. Pump3 intervenes early and remain
 ├── tests/
 │   └── test_pipeline.py      # 10 unittest cases
 ├── results/
-│   └── figures/              # PPS and peak-RSS figures (GPU results: TBD — Teammates)
+│   ├── chiller6/             # behavior logs, scores and formal timing results
+│   └── figures/              # benchmark PPS and peak-RSS figures
 └── deliverables/             # report, presentation and section slides
 ```
 
@@ -157,7 +160,7 @@ python3 -m venv .venv && source .venv/bin/activate   # optional
 pip install -r requirements.txt                      # no-op for the core harness
 ```
 
-**Requirements:** Python 3.10+ (no third-party packages) for the harness. GPU experiments: CUDA GPU with vLLM ([TBD — Teammates]: GPU model and memory).
+**Requirements:** Python 3.10+ standard library for the harness. Chiller6 GPU experiments use NVIDIA Tesla T4 (16 GB nominal GPU memory), vLLM 0.10.2, and the pinned dependencies and patches documented in [experiments/chiller6/README.md](experiments/chiller6/README.md).
 
 ### 6.2 Data
 
@@ -256,7 +259,7 @@ bash scripts/quickstart.sh                 # 7 CLIs end to end; prints Q_pro, PP
 | Tool | What we used it for | Files or sections affected | How we checked the result |
 | --- | --- | --- | --- |
 | Google Antigravity coding agents (Gemini / Claude models) — Haocheng Lu | Code review and audit suggestions, debugging help, test scaffolding, README formatting and slide layout | `framework/`, `tests/test_pipeline.py`, `README.md`, `docs/README_ZH.md`, `deliverables/Team16_HaochengLu_Benchmark_PPS.*` | Read and revised every change, re-ran the 10 unit tests and the full 7-CLI pipeline, re-measured RSS and prefix reuse by hand |
-| ChatGPT — Ran Tao | Assistance with experiment setup and debugging, interpretation of logs and metrics, drafting code and formatting slides | `experiments/chiller6/`; proactive behavior evaluation; presentation content; README contributions | Reviewed experiment outputs and scoring records, checked reported values against the results |
+| ChatGPT — Ran Tao | Assistance with experiment setup and debugging, interpretation of logs and metrics, drafting code and formatting slides | `experiments/chiller6/`; `results/chiller6/README.md`; proactive behavior evaluation; presentation content; README contributions | Reviewed experiment outputs and scoring records, checked reported values against the results |
 | [TBD — Teammates] | [TBD — Teammates] | [TBD — Teammates] | [TBD — Teammates] |
 
 By submitting, the team confirms that the analysis, interpretations, and conclusions are our own and that all AI assistance is disclosed above.
