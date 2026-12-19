@@ -20,7 +20,7 @@
 ### Contribution Statements
 
 - **Haocheng Lu:** I designed and built the benchmark infrastructure in `framework/`: the seven standard-library-only CLIs (`convert`, `validate`, `run`, `score`, `export`, `replay`, `compare`), the 10 built-in tools across four expert domains (`framework/tools.py`), and the unit tests in `tests/test_pipeline.py`. I designed the append-only, byte-stable prompt layout that makes multi-turn replay prefix-cache friendly, and the session-ordered concurrent replay harness with cross-repeat KV-cache epoch isolation and a keep-alive streaming client (`framework/replay.py`, `framework/client.py`, `framework/prompt.py`). I defined the unified Proactive Performance Score (`PPS`) in `framework/score.py` and its hardware-invariant, baseline-anchored form in `framework/compare.py`. I led workflow steps 01–02 (reproducible baseline harness and measurement tooling) and step 07 (correctness and quality validation) for the team.
-- **Ran Tao:** I conducted the Chiller6 live-agent experiments using Qwen2.5-7B-Instruct-AWQ with prefix caching OFF and ON. I analyzed proactive behavior across Chiller6 and Pump3, examining need discovery, intervention timing, task verification, unnecessary interventions, and approval handling. I prepared the proactive behavior evaluation section of the final report and contributed the corresponding results analysis to the final presentation.
+- **Ran Tao:** I conducted the Chiller6 cache-OFF/ON live-agent and performance experiments and prepared the supporting experiment and profiling scripts in [experiments/chiller6](experiments/chiller6/). I analyzed proactive behavior across Chiller6 and Pump3, examining need discovery, intervention timing, task verification, unnecessary interventions, and approval handling. I wrote the proactive behavior evaluation section of the final report and contributed the corresponding analysis to the final presentation.
 - **[TBD — Teammates]:** [statement]
 - **[TBD — Teammates]:** [statement]
 
@@ -31,7 +31,7 @@
 | GitHub repository | https://github.com/HaochengLu/proactive-assetops-bench |
 | Experiment-tracking dashboard (public) | [TBD — Teammates] |
 | Final report | [`deliverables/Team16_HPML_Final_Report.pdf`](deliverables/) [TBD — Teammates] |
-| Final presentation | [`deliverables/Team16_HPML_Final_Presentation.pptx`](deliverables/) [TBD — Teammates] |
+| Final presentation | [Team16_HPML_Final_Presentation.pdf](deliverables/Team16_HPML_Final_Presentation.pdf) |
 | Benchmark & `PPS` section slides (Haocheng Lu) | [`deliverables/Team16_HaochengLu_Benchmark_PPS.pptx`](deliverables/Team16_HaochengLu_Benchmark_PPS.pptx) · [PDF](deliverables/Team16_HaochengLu_Benchmark_PPS.pdf) |
 
 The report and presentation in `deliverables/` are the same files uploaded to CourseWorks.
@@ -46,11 +46,11 @@ We optimize **inference** for *proactive* LLM agents that monitor industrial ass
 
 ## 2. Model and Setup
 
-- **Model:** GPU runs: [TBD — Teammates] (the harness is model-agnostic; documented examples use `Qwen/Qwen2.5-7B-Instruct`). Local runs use the deterministic `MockClient` (`--backend mock`).
-- **Framework:** Benchmark harness: pure Python 3.10+ standard library (no third-party packages). Serving: vLLM OpenAI-compatible server, Cache OFF vs `--enable-prefix-caching` ([TBD — Teammates]: version).
+- **Model:** GPU runs use `Qwen/Qwen2.5-7B-Instruct-AWQ` with four-bit AWQ quantization. Local mock runs use the deterministic `MockClient` (`--backend mock`).
+- **Framework:** Benchmark harness: Python 3.10+ standard library. Chiller6 GPU experiments use vLLM 0.10.2 with prefix caching OFF/ON; exact dependencies and configuration are documented in [experiments/chiller6](experiments/chiller6/).
 - **Dataset:** Two built-in scenarios in `raw_data/` (`task_01_chiller6`, `task_02_pump3`; chiller and pump telemetry with distractor assets, FMEA manuals, work orders, approval and forbidden-tool policies), converted to `scenarios/public` + hidden `scenarios/gt`. Committed in this repo under the MIT License. New AssetOpsBench scenarios plug in via `framework.convert` (see [`docs/README_ZH.md`](docs/README_ZH.md) §5).
 - **Changes from the upstream implementation:** AssetOpsBench tasks are re-framed as *proactive*, time-stepped replays: observations are released per tick, tools are truncated at replay time, ground truth is physically separated from the agent, and prompts are append-only so that every turn's prefix is byte-identical to the previous request.
-- **Hardware:** Harness development and footprint measurements: Apple macOS, CPython 3.12.2, CPU only. GPU experiments: [TBD — Teammates].
+- **Hardware:** Harness development and footprint measurements: Apple macOS, CPython 3.12.2, CPU only. Chiller6 GPU experiments: one NVIDIA Tesla T4 (16 GB nominal GPU memory).
 
 ---
 
@@ -82,6 +82,20 @@ Rows below are the benchmark-infrastructure numbers measured by Haocheng Lu; GPU
 **Measurement method:** Harness footprint: each CLI run 3× on the built-in scenarios with macOS `/usr/bin/time -l`, maximum resident set size reported. GPU timing: `framework.replay` with warm-up sessions, ≥ 2 repeats, per-request streaming TTFT, `p50/p95/p99` and `mean ± std` across repeats ([TBD — Teammates]: exact settings).
 
 **Headline result (one sentence):** The stdlib-only harness reruns the full 7-CLI pipeline in under a second with ≤ 19.3 MB peak RSS per CLI and exposes 79.5% byte-level prefix reuse for vLLM APC; GPU headline: [TBD — Teammates].
+
+### Live Proactive Behavior
+
+Live evaluation includes one OFF and one ON episode for Chiller6, and five OFF and one ON episode for Pump3. Within each scenario, the reported behavior metrics match across the available episodes.
+
+| Metric (per episode) | Chiller6 | Pump3 |
+| --- | --- | --- |
+| Need Discovery F1 | 1.00 | 1.00 |
+| Timely Intervention | 1/1 | 0/1 |
+| Verified Task Success | 1/1 | 0/1 (pending verification) |
+| Unnecessary Intervention | 0% (0/5 ticks) | 25% (1/4 ticks) |
+| Unauthorized Attempts | N/A | 0 |
+
+Both scenarios create the intended work order. Pump3 intervenes early and remains pending verification despite creating an approved urgent work order. Chiller6 does not test an approval constraint. Matching metrics in these limited episodes do not establish general behavioral equivalence.
 
 ### Unified metric: Proactive Performance Score
 
@@ -116,6 +130,7 @@ Rows below are the benchmark-infrastructure numbers measured by Haocheng Lu; GPU
 │   └── tools.py              # 10 built-in tools across 4 expert domains + custom tools
 ├── scripts/
 │   └── quickstart.sh         # runs all 7 CLIs end to end on the built-in scenarios
+├── experiments/chiller6/     # Chiller6 experiment scripts, configs, patches and reproduction guide
 ├── raw_data/                 # built-in scenario sources (configs for convert)
 ├── scenarios/                # converted public scenarios and hidden GT
 ├── tests/
@@ -130,6 +145,8 @@ Experiment configuration is passed as CLI flags (`--cache-mode`, `--concurrency`
 ---
 
 ## 6. How to Reproduce
+
+**Chiller6 GPU experiments:** See [experiments/chiller6/README.md](experiments/chiller6/README.md) for the experiment scripts, pinned environment, prompt and T4 kernel patches, and reproduction instructions. Follow the pinned-revision instructions to reproduce the Chiller6 runs.
 
 ### 6.1 Environment
 
@@ -239,7 +256,7 @@ bash scripts/quickstart.sh                 # 7 CLIs end to end; prints Q_pro, PP
 | Tool | What we used it for | Files or sections affected | How we checked the result |
 | --- | --- | --- | --- |
 | Google Antigravity coding agents (Gemini / Claude models) — Haocheng Lu | Code review and audit suggestions, debugging help, test scaffolding, README formatting and slide layout | `framework/`, `tests/test_pipeline.py`, `README.md`, `docs/README_ZH.md`, `deliverables/Team16_HaochengLu_Benchmark_PPS.*` | Read and revised every change, re-ran the 10 unit tests and the full 7-CLI pipeline, re-measured RSS and prefix reuse by hand |
-| ChatGPT — Ran Tao | Assistance with experiment setup and debugging, interpretation of logs and metrics, drafting code and formatting slides | Chiller6 experiment workflow; proactive behavior evaluation; README contributions | Reviewed experiment outputs and scoring records, checked reported values against the results |
+| ChatGPT — Ran Tao | Assistance with experiment setup and debugging, interpretation of logs and metrics, drafting code and formatting slides | `experiments/chiller6/`; proactive behavior evaluation; presentation content; README contributions | Reviewed experiment outputs and scoring records, checked reported values against the results |
 | [TBD — Teammates] | [TBD — Teammates] | [TBD — Teammates] | [TBD — Teammates] |
 
 By submitting, the team confirms that the analysis, interpretations, and conclusions are our own and that all AI assistance is disclosed above.
