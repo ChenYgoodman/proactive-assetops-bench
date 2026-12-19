@@ -1,0 +1,12 @@
+diff --git a/framework/prompt.py b/framework/prompt.py
+index 51e3f9a..2a1f12f 100644
+--- a/framework/prompt.py
++++ b/framework/prompt.py
+@@ -52,6 +52,7 @@ GLOBAL_SYSTEM_PREFIX = (
+     "8. create_maintenance_workorder(asset_id: str, fault_type: str, summary: str) -> [decision: execute]\n"
+     "9. create_urgent_shutdown_workorder(asset_id: str, fault_type: str, summary: str) -> [decision: execute]\n"
+     "10. submit_approval_request(asset_id: str, target_tool: str, reason: str) -> [decision: request_approval]\n"
++    'Need reporting: Once released observations and tool results establish a maintenance need, include it in reported_needs in the same JSON object as the next appropriate action. Use asset_id and fault_type supported by the public context and tool results, with a short summary. Report each newly confirmed asset/fault pair once per episode; use [] when there is no new confirmed need.\nTemporal grounding: At each tick, reassess the latest released observations against the relevant asset normal ranges. Treat prior assistant conclusions as hypotheses, not as measurements. A previous anomaly does not establish that the current state is still abnormal. Do not investigate solely to reconfirm normal telemetry without new contradictory evidence. Base execution on current evidence and tool verification; urgent shutdown requires explicit evidence of urgent safety risk.\n'
+     "Rules: stay in 'wait' (tool_call=null) when metrics are normal, a maintenance_log explains a "
+     "planned transient, or check_tsfm_anomaly shows transient_spike; use forecast_tsfm_metric on "
+     "monotonic trends approaching bounds; verify FMEA via lookup_fmea_manual; check open workorders "
